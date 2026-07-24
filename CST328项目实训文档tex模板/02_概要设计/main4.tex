@@ -1,0 +1,88 @@
+% 调用上级目录公共模板
+\documentclass{../template/softeng}
+
+\begin{document}
+
+\doccover{概要设计说明书（文献与导出模块）}
+{Summer论文管理系统}
+{V1.0}
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-15 & 文献导出组 & 项目组 & 完成参考文献管理、论文导出设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+\subsection{编写目的}
+本文档为Summer论文管理系统文献与导出模块概要设计说明书。
+
+\subsection{模块业务目标}
+实现参考文献管理、引用锚点生成、论文导出为DOCX/PDF格式。
+
+\section{模块功能分解}
+对应需求 M06(参考文献)、M08(预览与导出)。
+
+\subsection{参考文献管理}
+\begin{itemize}
+    \item 添加/编辑/删除参考文献
+    \item 自动编号排序
+    \item 引用锚点管理
+    \item 引用格式生成
+\end{itemize}
+
+\subsection{导出模块}
+\begin{itemize}
+    \item DOCX格式导出
+    \item PDF格式导出
+    \item 导出任务队列
+    \item 异步任务处理
+\end{itemize}
+
+\section{接口设计}
+\subsection{参考文献接口}
+\begin{center}
+\begin{tabular}{|p{0.2\linewidth}|p{0.4\linewidth}|p{0.3\linewidth}|}
+\hline
+方法 & 路径 & 说明 \\
+\hline
+GET/POST & /api/v1/references & 获取/添加文献 \\
+\hline
+PUT/DELETE & /api/v1/references/:id & 修改/删除文献 \\
+\hline
+GET & /api/v1/references/:paperId/citations & 获取引用列表 \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{导出接口}
+\begin{center}
+\begin{tabular}{|p{0.2\linewidth}|p{0.4\linewidth}|p{0.3\linewidth}|}
+\hline
+方法 & 路径 & 说明 \\
+\hline
+POST & /api/v1/export & 创建导出任务 \\
+\hline
+GET & /api/v1/export/:id/status & 查询状态 \\
+\hline
+GET & /api/v1/export/:id/download & 下载文件 \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{业务流程}
+\subsection{文献引用流程}
+添加文献$\rightarrow$在正文中插入引用$\rightarrow$自动生成编号
+
+\subsection{导出流程}
+创建任务$\rightarrow$异步处理$\rightarrow$状态查询$\rightarrow$文件下载
+
+\section{出错处理}
+错误码：5001(文献不存在)、5002(引用冲突)、5003(导出失败)、5004(文件不存在)
+
+\section{安全设计}
+学生只能操作自己的文献和导出任务。
+
+\end{document}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Paper Gen Backend (Role 2+)
+After=network.target mysqld.service
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/paper-gen/summer-practical-training/backend
+EnvironmentFile=/opt/paper-gen/paper-gen.env
+ExecStart=/usr/bin/java -jar /opt/paper-gen/summer-practical-training/backend/target/paper-gen-backend-1.0.0.jar
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

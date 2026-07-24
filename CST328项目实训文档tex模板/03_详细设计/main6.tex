@@ -1,0 +1,1256 @@
+\documentclass{../template/softeng}
+
+\begin{document}
+
+\doccover{详细设计说明书（数据库与接口）}
+{在线论文文档自动生成系统}
+{V1.0}
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-16 & 6号 & 项目组 & 完成数据库与接口详细设计，包含13张表详细设计、全模块接口定义、核心算法、异常处理、安全设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+
+\subsection{编写目的}
+
+本文档为《数据库总设与跨模块接口一览概要设计》的详细设计说明书，在概要设计基础上细化：
+
+\begin{enumerate}
+    \item \textbf{数据库表详细设计}：每张表的字段级定义、约束、索引、存储引擎、字符集
+    \item \textbf{接口详细设计}：每个API的完整请求/响应结构、错误码定义、调用时序
+    \item \textbf{核心算法设计}：关键业务逻辑的流程图、伪代码、边界条件处理
+    \item \textbf{异常与安全设计}：异常分类、恢复策略、加密方案、防攻击措施
+\end{enumerate}
+
+本文档是编码实现与单元测试的直接依据，确保开发人员对数据结构和接口契约有完整、准确的理解。
+
+\subsection{项目背景}
+
+在线论文文档自动生成系统采用前后端分离架构：
+
+\begin{itemize}
+    \item \textbf{前端}：Vue 3 + Vite + Element Plus
+    \item \textbf{后端}：Spring Boot 3 + JPA (Hibernate) + MySQL 8.0
+    \item \textbf{接口规范}：RESTful API，统一前缀 \texttt{/api/v1}
+    \item \textbf{认证方式}：JWT Bearer Token
+    \item \textbf{部署环境}：阿里云ECS + Nginx
+\end{itemize}
+
+本详细设计覆盖12个核心业务域的数据库设计与全模块接口规范。
+
+\subsection{定义}
+
+\begin{table}[htbp]
+\centering
+\caption{术语定义}
+\begin{tabular}{|p{3cm}|p{12cm}|}
+\hline
+\textbf{术语} & \textbf{定义} \\
+\hline
+JWT & JSON Web Token，无状态登录凭证 \\
+\hline
+乐观锁 & 通过 \texttt{lock\_version} 字段防止并发更新冲突 \\
+\hline
+软删除 & 通过 \texttt{status} 字段标记删除，而非物理删除 \\
+\hline
+快照 & 论文完整数据的JSON序列化存储，用于版本追溯；新数据库使用submission\_snapshot表，字段包含content\_json、version、operator\_id、operator\_role、snapshot\_type、is\_current、submit\_time \\
+\hline
+快照类型 & 论文提交时的状态类型：draft(草稿)、interim(中期)、final(最终) \\
+\hline
+批注 & 教师对论文章节的具体修改建议，存储为JSON数组 \\
+\hline
+Flyway & 数据库版本管理工具，禁止自动建表 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{参考资料}
+
+\begin{enumerate}
+    \item 《在线论文文档自动生成系统需求分析说明书》V1.0
+    \item 《数据库总设与跨模块接口一览概要设计》V2.0
+    \item MySQL 8.0 官方文档
+    \item Spring Data JPA Reference Documentation
+    \item JWT (RFC 7519) 规范文档
+    \item 项目统一开发规范 \texttt{docs/development-contract.md}
+\end{enumerate}
+
+\section{任务概述}
+
+\subsection{需求概述}
+
+本详细设计覆盖以下业务模块的数据库与接口设计：
+
+\begin{table}[htbp]
+\centering
+\caption{模块覆盖范围}
+\begin{tabular}{|c|p{3cm}|p{4cm}|p{5cm}|}
+\hline
+\textbf{模块编号} & \textbf{模块名称} & \textbf{涉及表} & \textbf{核心功能} \\
+\hline
+M01 & 权限与系统 & sys\_college, sys\_user, audit\_log & 登录鉴权、用户管理、学院管理、审计日志 \\
+\hline
+M03 & 模板管理 & tm\_template, tm\_template\_version & 模板CRUD、版本发布、历史版本查询 \\
+\hline
+M04 & 论文编辑 & paper\_paper, paper\_chapter & 论文创建、章节树管理、内容编辑、快照锁定（新增current\_snapshot\_id、is\_locked字段）\\
+\hline
+M05 & 资源管理 & res\_resource & 图片/表格资源上传、存储、引用 \\
+\hline
+M06 & 参考文献 & ref\_reference, ref\_citation & 文献管理、正文引用、参考文献格式化 \\
+\hline
+M08 & 预览与导出 & exp\_export\_task & 导出任务创建、状态查询、文件下载 \\
+\hline
+M09 & 论文提交 & submission\_snapshot & 论文快照保存、版本追溯；字段：id、paper\_id、content\_json、version、operator\_id、operator\_role、snapshot\_type、is\_current、submit\_time \\
+\hline
+M10 & 教师批阅 & rev\_review & 批阅记录、批注、评分、结果判定 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{运行环境}
+
+\begin{table}[htbp]
+\centering
+\caption{运行环境要求}
+\begin{tabular}{|p{3cm}|p{12cm}|}
+\hline
+\textbf{环境} & \textbf{配置要求} \\
+\hline
+开发环境 & JDK 17, Maven 3.9+, Node.js 18+, MySQL 8.0 \\
+\hline
+生产环境 & Linux服务器，Nginx反向代理，MySQL 8.0 \\
+\hline
+字符集 & utf8mb4\_unicode\_ci \\
+\hline
+存储引擎 & InnoDB \\
+\hline
+ORM框架 & JPA (Hibernate 6.x) \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{条件与限制}
+
+\begin{enumerate}
+    \item \textbf{数据库约束}：禁止自动建表，使用Flyway迁移脚本
+    \item \textbf{接口约束}：统一响应格式 \texttt{\{code, message, data\}}
+    \item \textbf{安全约束}：密码BCrypt哈希存储，JWT签名密钥环境变量配置
+    \item \textbf{性能约束}：大文本字段使用LONGTEXT，JSON字段合理索引
+    \item \textbf{事务约束}：跨表操作使用声明式事务，乐观锁控制并发
+\end{enumerate}
+
+\section{模块详细设计}
+
+\subsection{权限与系统模块设计 (M01)}
+
+\subsubsection{模块概述}
+
+负责系统认证授权、组织架构管理、审计日志记录。核心实体：学院、用户、审计日志。
+
+\subsubsection{模块输入输出接口}
+
+\textbf{学院管理接口：}
+
+\begin{table}[htbp]
+\centering
+\caption{学院管理接口}
+\begin{tabular}{|l|l|p{8cm}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+\hline
+GET & /api/v1/colleges & 学院列表（支持分页、状态过滤） \\
+\hline
+GET & /api/v1/colleges/\{id\} & 学院详情 \\
+\hline
+POST & /api/v1/colleges & 创建学院 \\
+\hline
+PUT & /api/v1/colleges/\{id\} & 更新学院 \\
+\hline
+DELETE & /api/v1/colleges/\{id\} & 删除学院 \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{用户管理接口：}
+
+\begin{table}[htbp]
+\centering
+\caption{用户管理接口}
+\begin{tabular}{|l|l|p{8cm}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+\hline
+GET & /api/v1/users & 用户列表（支持角色/学院/状态过滤） \\
+\hline
+GET & /api/v1/users/\{id\} & 用户详情 \\
+\hline
+POST & /api/v1/users & 创建用户 \\
+\hline
+PUT & /api/v1/users/\{id\} & 更新用户 \\
+\hline
+PATCH & /api/v1/users/\{id\}/status & 启用/停用用户 \\
+\hline
+PUT & /api/v1/users/\{id\}/password & 重置密码 \\
+\hline
+DELETE & /api/v1/users/\{id\} & 删除用户 \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{认证接口：}
+
+\begin{table}[htbp]
+\centering
+\caption{认证接口}
+\begin{tabular}{|l|l|p{8cm}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+\hline
+POST & /api/v1/auth/login & 用户登录 \\
+\hline
+POST & /api/v1/auth/logout & 用户登出 \\
+\hline
+GET & /api/v1/auth/me & 当前用户信息 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsubsection{模块处理逻辑流程}
+
+\textbf{登录流程：}
+\begin{enumerate}
+    \item 客户端 POST /api/v1/auth/login \texttt{\{"username": "xxx", "password": "xxx"\}}
+    \item 根据username查询sys\_user表
+    \item 校验用户状态为enabled
+    \item BCrypt校验密码
+    \item 生成JWT Token（包含userId, username, role, collegeId）
+    \item 返回 \texttt{\{code: 0, data: \{token, user\}\}}
+\end{enumerate}
+
+\textbf{用户创建流程：}
+\begin{enumerate}
+    \item 校验username唯一性
+    \item 校验college\_id存在（学生/教师角色必填）
+    \item BCrypt加密密码
+    \item 插入sys\_user表
+    \item 记录审计日志
+\end{enumerate}
+
+\subsubsection{模块内部数据结构}
+
+\textbf{请求/响应DTO：}
+
+\begin{lstlisting}[language=Java]
+// CollegeRequest
+{
+  "name": "string",        // 学院名称，2-100字符
+  "code": "string"         // 学院编码，2-32字符，大写
+}
+
+// UserCreateRequest
+{
+  "username": "string",    // 用户名，3-64字符，唯一
+  "password": "string",    // 密码，6-20字符
+  "name": "string",        // 真实姓名，2-64字符
+  "role": "string",        // admin|student|teacher
+  "collegeId": "long",     // 学院ID（学生/教师必填）
+  "status": "string"       // enabled|disabled
+}
+
+// LoginRequest
+{
+  "username": "string",
+  "password": "string"
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=Java]
+// LoginResponse
+{
+  "token": "string",       // JWT Token
+  "user": {
+    "id": "long",
+    "username": "string",
+    "name": "string",
+    "role": "string",
+    "collegeId": "long",
+    "status": "string"
+  }
+}
+\end{lstlisting}
+
+\subsubsection{模块算法设计}
+
+\textbf{JWT生成算法：}
+
+\begin{enumerate}
+    \item 构建Payload：\texttt{sub: userId, username: username, role: role, collegeId: collegeId, iat: currentTimestamp, exp: currentTimestamp + expireHours * 3600}
+    \item 使用HS256算法和secretKey签名
+    \item 编码为Base64URL格式
+    \item 返回 token
+\end{enumerate}
+
+\textbf{密码校验算法：}
+
+\begin{enumerate}
+    \item 从storedHash提取BCrypt盐值
+    \item 对rawPassword进行BCrypt哈希
+    \item 常数时间比较哈希值（防止时序攻击）
+    \item 返回比较结果
+\end{enumerate}
+
+\subsubsection{模块异常处理逻辑}
+
+\begin{table}[htbp]
+\centering
+\caption{权限模块异常处理}
+\begin{tabular}{|p{4cm}|p{2cm}|p{2cm}|p{5cm}|}
+\hline
+\textbf{异常场景} & \textbf{HTTP状态码} & \textbf{业务码} & \textbf{消息} \\
+\hline
+用户名不存在 & 401 & 401001 & 账号或密码错误 \\
+\hline
+密码错误 & 401 & 401001 & 账号或密码错误 \\
+\hline
+用户已停用 & 403 & 403001 & 账号已停用 \\
+\hline
+用户名重复 & 422 & 422001 & 用户名已存在 \\
+\hline
+学院不存在 & 404 & 404001 & 学院不存在 \\
+\hline
+学院下有模板 & 422 & 422002 & 该学院下仍有模板，无法删除 \\
+\hline
+角色不足 & 403 & 403002 & 权限不足 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{模板管理模块设计 (M03)}
+
+\subsubsection{模块概述}
+
+负责论文模板的创建、版本管理、发布与停用。核心实体：模板、模板版本。
+
+\subsubsection{模块输入输出接口}
+
+\begin{table}[htbp]
+\centering
+\caption{模板管理接口}
+\begin{tabular}{|l|l|p{8cm}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+\hline
+GET & /api/v1/templates & 模板列表（学生仅见本学院启用模板） \\
+\hline
+GET & /api/v1/templates/\{id\} & 模板详情（含当前版本） \\
+\hline
+GET & /api/v1/templates/\{id\}/versions & 模板历史版本列表 \\
+\hline
+GET & /api/v1/templates/\{id\}/versions/\{versionId\} & 指定版本详情 \\
+\hline
+POST & /api/v1/templates & 创建模板 \\
+\hline
+PUT & /api/v1/templates/\{id\} & 更新模板信息 \\
+\hline
+POST & /api/v1/templates/\{id\}/publish & 发布新版本 \\
+\hline
+PATCH & /api/v1/templates/\{id\}/status & 启用/停用模板 \\
+\hline
+DELETE & /api/v1/templates/\{id\} & 删除模板 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsubsection{模块处理逻辑流程}
+
+\textbf{创建模板流程：}
+\begin{enumerate}
+    \item 校验学院存在且状态为enabled
+    \item 校验paper\_type有效（course|graduation|project）
+    \item 在tm\_template插入记录
+    \item 在tm\_template\_version插入首个版本（version="1.0.0"）
+    \item 返回模板详情
+\end{enumerate}
+
+\textbf{发布新版本流程：}
+\begin{enumerate}
+    \item 获取当前版本号，解析为数字
+    \item 计算新版本号（如 1.0.0 → 1.0.1）
+    \item 校验structure\_json和format\_json为有效JSON
+    \item 在tm\_template\_version插入新版本记录
+    \item 更新tm\_template.current\_version
+    \item 记录审计日志
+    \item 返回更新后的模板详情
+\end{enumerate}
+
+%\subsubsection{模块内部数据结构}
+%
+%\textbf{TemplateRequest：}
+%\begin{verbatim}
+%{
+%  "name": "string",
+%  "collegeId": "long",
+%  "paperType": "string",
+%  "structureJson": "json",
+%  "formatJson": "json"
+%}
+%\end{verbatim}
+
+%\subsubsection{模块算法设计}
+%
+%\textbf{版本号自增算法：}
+%\begin{enumerate}
+%    \item 按"."分割版本号
+%    \item 解析为整数数组 [x, y, z]
+%    \item z++
+%    \item 如果z>99，z=0，y++
+%    \item 如果y>99，y=0，x++
+%    \item 拼接为"x.y.z"格式
+%    \item 返回新版本号
+%\end{enumerate}
+
+%\subsubsection{模块异常处理逻辑}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{模板模块异常处理}
+%\begin{tabular}{|p{4cm}|p{2cm}|p{2cm}|p{5cm}|}
+%\hline
+%\textbf{异常场景} & \textbf{HTTP状态码} & \textbf{业务码} & \textbf{消息} \\
+%\hline
+%学院不存在 & 404 & 404001 & 学院不存在 \\
+%\hline
+%学院已停用 & 422 & 422003 & 所属学院已停用，无法创建模板 \\
+%\hline
+%模板不存在 & 404 & 404002 & 模板不存在 \\
+%\hline
+%版本号冲突 & 422 & 422004 & 版本号已存在 \\
+%\hline
+%JSON格式错误 & 400 & 400001 & JSON格式错误 \\
+%\hline
+%缺少必填字段 & 400 & 400002 & 缺少必填字段 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+\subsection{论文编辑模块设计 (M04)}
+
+\subsubsection{模块概述}
+
+负责论文的创建、章节树管理、内容编辑、状态流转。核心实体：论文、章节。
+
+\subsubsection{paper\_paper表新增字段说明}
+
+\begin{itemize}
+    \item submitted\_at：论文首次提交时间
+    \item current\_snapshot\_id：指向当前最新快照ID
+    \item is\_locked：论文是否被锁定（锁定时禁止编辑）
+\end{itemize}
+
+
+%\subsubsection{模块输入输出接口}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{论文编辑接口}
+%\begin{tabular}{|l|l|p{8cm}|}
+%\hline
+%\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+%\hline
+%GET & /api/v1/papers & 论文列表（按角色过滤） \\
+%\hline
+%GET & /api/v1/papers/\{id\} & 论文详情（含章节树） \\
+%\hline
+%POST & /api/v1/papers & 创建论文 \\
+%\hline
+%PUT & /api/v1/papers/\{id\} & 更新论文信息（标题等） \\
+%\hline
+%PATCH & /api/v1/papers/\{id\}/status & 更新论文状态 \\
+%\hline
+%DELETE & /api/v1/papers/\{id\} & 删除论文 \\
+%\hline
+%GET & /api/v1/papers/\{id\}/chapters & 获取章节树 \\
+%\hline
+%POST & /api/v1/papers/\{id\}/chapters & 创建章节 \\
+%\hline
+%PUT & /api/v1/chapters/\{id\} & 更新章节 \\
+%\hline
+%DELETE & /api/v1/chapters/\{id\} & 删除章节 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+%\subsubsection{模块处理逻辑流程}
+%
+%\textbf{创建论文流程：}
+%\begin{enumerate}
+%    \item 校验模板版本存在
+%    \item 校验学生存在且角色为student
+%    \item 校验教师存在且角色为teacher（可选）
+%    \item 初始化论文状态为draft
+%    \item 插入paper\_paper表
+%    \item 根据模板structure\_json初始化章节树
+%    \item 返回论文详情
+%\end{enumerate}
+%
+%\textbf{更新章节内容流程：}
+%\begin{enumerate}
+%    \item 校验章节存在
+%    \item 校验论文状态为editing（草稿或已退回）
+%    \item 使用乐观锁更新（lock\_version比较）
+%    \item 更新paper\_chapter表
+%    \item 返回更新后的章节
+%\end{enumerate}
+
+%\subsubsection{模块内部数据结构}
+%
+%\textbf{PaperCreateRequest：}
+%\begin{verbatim}
+%{
+%  "title": "string",
+%  "studentId": "long",
+%  "teacherId": "long",
+%  "templateVersionId": "long"
+%}
+%\end{verbatim}
+%
+%\textbf{ChapterUpdateRequest：}
+%\begin{verbatim}
+%{
+%  "title": "string",
+%  "content": "string",
+%  "parentId": "long",
+%  "sortOrder": "integer",
+%  "levelNo": "integer"
+%}
+%\end{verbatim}
+
+%\subsubsection{模块算法设计}
+%
+%\textbf{章节树构建算法：}
+%\begin{enumerate}
+%    \item 解析structure\_json.chapters数组
+%    \item 遍历章节定义，递归构建：
+%    \item 创建paper\_chapter记录
+%    \item 填充parent\_id（顶级为null）
+%    \item 设置level\_no、sort\_order、required\_flag
+%    \item 如果有children，递归处理
+%    \item 返回构建完成的章节列表
+%\end{enumerate}
+%
+%\textbf{乐观锁更新算法：}
+%\begin{enumerate}
+%    \item 查询章节记录，获取当前lock\_version
+%    \item 比较expectedVersion与当前版本
+%    \item 如果不一致，抛出并发冲突异常
+%    \item 如果一致，lock\_version++
+%    \item 更新content字段
+%    \item 返回更新后的记录
+%\end{enumerate}
+
+%\subsubsection{模块异常处理逻辑}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{论文编辑异常处理}
+%\begin{tabular}{|p{4cm}|p{2cm}|p{2cm}|p{5cm}|}
+%\hline
+%\textbf{异常场景} & \textbf{HTTP状态码} & \textbf{业务码} & \textbf{消息} \\
+%\hline
+%论文不存在 & 404 & 404003 & 论文不存在 \\
+%\hline
+%模板版本不存在 & 404 & 404004 & 模板版本不存在 \\
+%\hline
+%学生不存在 & 404 & 404005 & 学生不存在 \\
+%\hline
+%论文状态不允许编辑 & 409 & 409001 & 当前状态不允许编辑 \\
+%\hline
+%并发版本冲突 & 409 & 409002 & 数据已被其他人修改，请刷新后重试 \\
+%\hline
+%必填章节缺失 & 422 & 422005 & 缺少必填章节 \\
+%\hline
+%章节不存在 & 404 & 404006 & 章节不存在 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+%\subsection{资源管理模块设计 (M05)}
+%
+%\subsubsection{模块概述}
+%负责论文中图片和表格资源的上传、存储、引用管理。核心实体：资源。
+%
+%\subsubsection{模块输入输出接口}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{资源管理接口}
+%\begin{tabular}{|l|l|p{8cm}|}
+%\hline
+%\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+%\hline
+%GET & /api/v1/papers/\{paperId\}/resources & 获取论文下所有资源 \\
+%\hline
+%GET & /api/v1/chapters/\{chapterId\}/resources & 获取章节下资源 \\
+%\hline
+%POST & /api/v1/resources/image & 上传图片 \\
+%\hline
+%POST & /api/v1/resources/table & 创建表格 \\
+%\hline
+%PUT & /api/v1/resources/\{id\} & 更新资源 \\
+%\hline
+%DELETE & /api/v1/resources/\{id\} & 删除资源 \\
+%\hline
+%\end{tabular}
+%\end{table}
+%
+%\subsubsection{模块处理逻辑流程}
+%
+%\textbf{图片上传流程：}
+%\begin{enumerate}
+%    \item 校验文件类型（png/jpg/jpeg/gif）
+%    \item 校验文件大小（<=10MB）
+%    \item 生成唯一文件名（UUID + 原扩展名）
+%    \item 上传到OSS/本地存储
+%    \item 在res\_resource表插入记录
+%    \item 返回资源URL
+%\end{enumerate}
+%
+%\subsection{参考文献模块设计 (M06)}
+%
+%负责参考文献的添加、编辑、格式化，以及正文中的引用锚点管理。
+%
+%\subsection{论文提交模块设计 (M09)}
+%
+%负责论文快照的保存、版本追溯、提交状态管理。
+%
+%\subsection{教师批阅模块设计 (M10)}
+%
+%负责教师对学生论文的批阅、批注、评分、结果判定。
+%
+%\subsection{导出模块设计 (M08)}
+%
+%负责将论文导出为DOCX/PDF格式，支持异步任务处理。
+
+\section{接口详细设计}
+
+\subsection{统一响应格式}
+
+\textbf{响应结构：}
+\begin{lstlisting}[language=Java]
+{
+  "code": "integer",      // 业务状态码：0=成功，非0=失败
+  "message": "string",   // 业务消息
+  "data": "object|null"  // 业务数据
+}
+\end{lstlisting}
+
+\textbf{通用业务码定义：}
+
+\begin{table}[htbp]
+\centering
+\caption{通用业务码定义}
+\begin{tabular}{|p{3cm}|p{5cm}|p{6cm}|}
+\hline
+\textbf{业务码} & \textbf{消息} & \textbf{说明} \\
+\hline
+0 & success & 成功 \\
+\hline
+400000 & 请求参数错误 & 通用参数错误 \\
+\hline
+401000 & 未登录 & 需要登录 \\
+\hline
+401001 & 账号或密码错误 & 登录失败 \\
+\hline
+403000 & 权限不足 & 无权限访问 \\
+\hline
+403001 & 账号已停用 & 账户状态异常 \\
+\hline
+404000 & 资源不存在 & 通用不存在 \\
+\hline
+409000 & 状态冲突 & 业务状态冲突 \\
+\hline
+409002 & 数据已被修改 & 并发冲突 \\
+\hline
+422000 & 业务校验失败 & 通用业务错误 \\
+\hline
+500000 & 服务器内部错误 & 系统异常 \\
+\hline
+\end{tabular}
+\end{table}
+
+%\subsection{分页响应格式}
+%
+%\begin{verbatim}
+%{
+%  "code": 0,
+%  "message": "success",
+%  "data": {
+%    "content": [],
+%    "page": 0,
+%    "size": 20,
+%    "totalElements": 100,
+%    "totalPages": 5
+%  }
+%}
+%\end{verbatim}
+%
+%\subsection{内部模块接口详细设计}
+%
+%\subsubsection{模块间请求参数定义}
+%
+%\textbf{公共请求头：}
+%\begin{verbatim}
+%Authorization: Bearer <JWT Token>
+%Content-Type: application/json
+%\end{verbatim}
+%
+%\textbf{分页查询参数：}
+%\begin{verbatim}
+%GET /api/v1/xxx?page=0&size=20&sort=createdAt,desc
+%\end{verbatim}
+%
+%\subsubsection{返回数据结构定义}
+%各模块返回数据结构按照前述各模块详细设计中的定义执行。
+%
+%\subsubsection{调用时序说明}
+%
+%\textbf{论文创建时序：}
+%\begin{enumerate}
+%    \item 前端 POST /api/v1/papers (创建论文)
+%    \item 后端调用 TemplateService 获取模板版本
+%    \item 后端调用 ChapterService 初始化章节树
+%    \item 后端保存论文记录
+%    \item 后端返回论文详情（含章节树）
+%\end{enumerate}
+%
+%\textbf{论文提交时序：}
+%\begin{enumerate}
+%    \item 前端 POST /api/v1/papers/\{id\}/submit
+%    \item 后端校验论文状态为editing
+%    \item 后端调用 SnapshotService 创建快照
+%    \item 后端序列化论文数据为JSON
+%    \item 后端保存快照记录
+%    \item 后端更新论文状态为submitted
+%    \item 后端记录审计日志
+%    \item 后端返回提交成功
+%\end{enumerate}
+
+\section{数据结构详细设计}
+
+\subsection{全局数据结构说明}
+
+\begin{enumerate}
+    \item \textbf{主键策略}：所有表使用 BIGINT 自增主键，字段名 id，Java类型 Long
+    \item \textbf{时间戳策略}：创建时间字段 created\_at，更新时间字段 updated\_at，类型 TIMESTAMP(6)，JPA @CreationTimestamp / @UpdateTimestamp 自动填充
+    \item \textbf{枚举存储策略}：存储形式 VARCHAR 小写字符串，如 enabled, disabled, draft, published
+    \item \textbf{JSON字段策略}：使用 MySQL JSON 类型，字段命名 xxx\_json，Java类型 String 或 JsonNode
+\end{enumerate}
+
+\subsection{数据库表详细设计}
+
+%\subsubsection{学院表 (sys\_college)}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{学院表字段定义}
+%\begin{tabular}{|p{3cm}|p{2.5cm}|p{2cm}|p{1.5cm}|p{2cm}|p{3cm}|}
+%\hline
+%\textbf{字段名} & \textbf{类型} & \textbf{长度} & \textbf{可空} & \textbf{默认值} & \textbf{约束} \\
+%\hline
+%id & BIGINT & - & NO & AI & PK \\
+%\hline
+%name & VARCHAR & 100 & NO & - & - \\
+%\hline
+%code & VARCHAR & 32 & NO & - & UNIQUE \\
+%\hline
+%status & VARCHAR & 20 & NO & 'enabled' & - \\
+%\hline
+%created\_at & TIMESTAMP & 6 & NO & CURRENT\_TS & - \\
+%\hline
+%updated\_at & TIMESTAMP & 6 & NO & CURRENT\_TS & - \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+%\subsubsection{用户表 (sys\_user)}
+%
+%\subsubsection{模板主表 (tm\_template)}
+%
+%\subsubsection{模板版本表 (tm\_template\_version)}
+%
+%\subsubsection{论文主表 (paper\_paper)}
+%
+%\subsubsection{论文章节表 (paper\_chapter)}
+%
+%\subsubsection{资源表 (res\_resource)}
+%
+%\subsubsection{参考文献表 (ref\_reference)}
+%
+%\subsubsection{引用锚点表 (ref\_citation)}
+%
+%\subsubsection{提交快照表 (submission\_snapshot)}
+%
+%\subsubsection{批阅记录表 (rev\_review)}
+%
+%\subsubsection{导出任务表 (exp\_export\_task)}
+%
+%\subsubsection{审计日志表 (audit\_log)}
+
+各表详细字段定义见下表汇总：
+
+\begin{table}[htbp]
+\centering
+\caption{数据库表字段汇总}
+\begin{tabular}{|c|p{4cm}|p{3cm}|p{6cm}|}
+\hline
+\textbf{序号} & \textbf{表名} & \textbf{主要字段数} & \textbf{存储引擎/字符集} \\
+\hline
+1 & sys\_college & 6 & InnoDB / utf8mb4 \\
+\hline
+2 & sys\_user & 9 & InnoDB / utf8mb4 \\
+\hline
+3 & tm\_template & 8 & InnoDB / utf8mb4 \\
+\hline
+4 & tm\_template\_version & 7 & InnoDB / utf8mb4 \\
+\hline
+5 & paper\_paper & 10 & InnoDB / utf8mb4 \\
+\hline
+6 & paper\_chapter & 10 & InnoDB / utf8mb4 \\
+\hline
+7 & res\_resource & 10 & InnoDB / utf8mb4 \\
+\hline
+8 & ref\_reference & 13 & InnoDB / utf8mb4 \\
+\hline
+9 & ref\_citation & 6 & InnoDB / utf8mb4 \\
+\hline
+10 & submission\_snapshot & 7 & InnoDB / utf8mb4 \\
+\hline
+11 & rev\_review & 11 & InnoDB / utf8mb4 \\
+\hline
+12 & exp\_export\_task & 8 & InnoDB / utf8mb4 \\
+\hline
+13 & audit\_log & 6 & InnoDB / utf8mb4 \\
+\hline
+\end{tabular}
+\end{table}
+
+%\subsection{缓存数据结构设计}
+%
+%\subsubsection{前端缓存}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{前端缓存设计}
+%\begin{tabular}{|p{3cm}|p{3cm}|p{5cm}|p{3cm}|}
+%\hline
+%\textbf{缓存项} & \textbf{存储位置} & \textbf{内容} & \textbf{失效策略} \\
+%\hline
+%JWT Token & localStorage & Token字符串 & 过期自动失效 \\
+%\hline
+%用户信息 & localStorage & 用户基本信息 & 登出时清除 \\
+%\hline
+%\end{tabular}
+%\end{table}
+%
+%\subsubsection{服务端缓存（可选）}
+%若引入Redis，可缓存模板结构、学院信息等。
+
+\section{算法详细设计}
+
+\subsection{登录鉴权算法}
+
+%\subsubsection{算法描述}
+%用户登录时校验账号密码，签发JWT Token；请求时校验Token有效性。
+%
+%\subsubsection{输入输出参数}
+%\textbf{输入：} username: String, password: String
+%\textbf{输出：} token: String, user: UserView
+
+%\subsubsection{算法步骤流程图}
+
+\begin{figure}[htbp]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{login_flow.png}
+    \caption{登录鉴权算法流程图}
+\end{figure}
+
+登录步骤：
+\begin{enumerate}
+    \item 客户端登录请求
+    \item 按用户名查询用户
+    \item 用户存在？是→继续，否→返回"账号或密码错误"
+    \item 账号状态enabled？是→继续，否→返回"账号已停用"
+    \item BCrypt密码校验
+    \item 校验通过？是→生成JWT Token，否→返回"账号或密码错误"
+    \item 返回token和user
+\end{enumerate}
+
+%\subsubsection{伪代码}
+
+\begin{lstlisting}[language=Java]
+public LoginResponse login(LoginRequest request) {
+    User user = userRepository.findByUsername(request.getUsername())
+        .orElseThrow(() -> new BizException(401001, "账号或密码错误"));
+
+    if (!"enabled".equals(user.getStatus())) {
+        throw new BizException(403001, "账号已停用");
+    }
+
+    if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+        throw new BizException(401001, "账号或密码错误");
+    }
+
+    String token = jwtService.generateToken(user);
+    return new LoginResponse(token, UserView.from(user));
+}
+\end{lstlisting}
+
+%\subsubsection{边界条件处理}
+
+\begin{itemize}
+    \item 用户名为空：Bean Validation拦截，返回400
+    \item 密码为空：Bean Validation拦截，返回400
+    \item 用户不存在：返回统一错误码401001，防止用户名枚举
+    \item 密码错误：使用常数时间比较，防止时序攻击
+\end{itemize}
+
+%\subsection{论文快照生成算法}
+%
+%\subsubsection{算法描述}
+%将论文完整数据序列化为JSON快照，用于版本追溯和批阅。
+%
+%\subsubsection{算法步骤}
+%\begin{enumerate}
+%    \item 查询论文基本信息
+%    \item 查询所有章节（递归构建树结构）
+%    \item 查询所有资源
+%    \item 查询所有参考文献
+%    \item 查询所有引用锚点
+%    \item 组装为SnapshotJson
+%    \item 获取当前最大version\_seq
+%    \item 插入快照记录
+%    \item 返回快照
+%\end{enumerate}
+%
+%\subsubsection{伪代码}
+%
+%\begin{lstlisting}[language=Java]
+%@Transactional
+%public Snapshot createSnapshot(Long paperId, Long teacherId) {
+%    Paper paper = paperRepository.findById(paperId)
+%        .orElseThrow(() -> new BizException(404003, "论文不存在"));
+%
+%    List<Chapter> chapters = chapterService.getChapterTree(paperId);
+%    // ... 查询其他数据
+%
+%    SnapshotJson json = SnapshotJson.builder()
+%        .paper(paper)
+%        .chapters(chapters)
+%        .build();
+%
+%    Integer maxSeq = snapshotRepository.findMaxVersionSeq(paperId);
+%    int newSeq = (maxSeq == null) ? 1 : maxSeq + 1;
+%
+%    Snapshot snapshot = Snapshot.builder()
+%        .paperId(paperId)
+%        .snapshotJson(toJson(json))
+%        .versionSeq(newSeq)
+%        .build();
+%
+%    return snapshotRepository.save(snapshot);
+%}
+%\end{lstlisting}
+%
+%\subsection{乐观锁并发控制算法}
+%
+%\subsubsection{算法描述}
+%通过lock\_version字段防止多人同时编辑论文时的数据覆盖冲突。
+%
+%\subsubsection{算法步骤}
+%\begin{enumerate}
+%    \item 根据chapterId查询章节记录
+%    \item 比较expectedVersion与数据库lock\_version
+%    \item 如果不一致，抛出并发冲突异常
+%    \item 如果一致，lock\_version++
+%    \item 更新content字段
+%    \item 返回更新后的记录
+%\end{enumerate}
+%
+%\subsubsection{伪代码}
+%
+%\begin{lstlisting}[language=Java]
+%@Transactional
+%public Chapter updateContent(Long chapterId, String content, Integer expectedVersion) {
+%    Chapter chapter = chapterRepository.findById(chapterId)
+%        .orElseThrow(() -> new BizException(404006, "章节不存在"));
+%
+%    if (!chapter.getLockVersion().equals(expectedVersion)) {
+%        throw new BizException(409002, "数据已被其他人修改，请刷新后重试");
+%    }
+%
+%    chapter.setContent(content);
+%    chapter.setLockVersion(expectedVersion + 1);
+%    return chapterRepository.save(chapter);
+%}
+%\end{lstlisting}
+%
+%\subsubsection{边界条件}
+%\begin{itemize}
+%    \item 第一次更新：expectedVersion = 0
+%    \item 并发更新：后者收到409异常，前端刷新后重试
+%\end{itemize}
+
+\section{界面详细设计}
+
+接口相关页面说明：
+
+\begin{table}[htbp]
+\centering
+\caption{接口相关页面}
+\begin{tabular}{|p{3cm}|p{3cm}|p{8cm}|}
+\hline
+\textbf{页面} & \textbf{接口} & \textbf{功能} \\
+\hline
+登录页 & POST /api/v1/auth/login & 用户登录 \\
+\hline
+论文列表页 & GET /api/v1/papers & 论文列表展示 \\
+\hline
+论文编辑页 & GET /api/v1/papers/\{id\}/chapters & 章节树与内容编辑 \\
+\hline
+模板列表页 & GET /api/v1/templates & 模板列表与选择 \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{出错处理详细设计}
+
+\subsection{异常分类}
+
+\begin{table}[htbp]
+\centering
+\caption{异常分类}
+\begin{tabular}{|p{3cm}|p{2.5cm}|p{8cm}|}
+\hline
+\textbf{异常类型} & \textbf{HTTP状态码} & \textbf{处理方式} \\
+\hline
+参数校验失败 & 400 & 返回详细错误信息 \\
+\hline
+认证失败 & 401 & 跳转登录页 \\
+\hline
+授权失败 & 403 & 提示权限不足 \\
+\hline
+资源不存在 & 404 & 提示资源不存在 \\
+\hline
+业务冲突 & 409/422 & 提示具体冲突原因 \\
+\hline
+系统异常 & 500 & 记录日志，返回通用错误 \\
+\hline
+\end{tabular}
+\end{table}
+
+%\subsection{异常捕获流程}
+%
+%请求入口 → Controller → 参数校验 → Service层 → Repository层 → 响应返回
+%
+%\subsection{异常返回信息定义}
+%
+%\begin{verbatim}
+%{
+%  "code": 409002,
+%  "message": "数据已被其他人修改，请刷新后重试",
+%  "data": null
+%}
+%\end{verbatim}
+%
+%\subsection{异常恢复处理方案}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{异常恢复处理}
+%\begin{tabular}{|p{3cm}|p{10cm}|}
+%\hline
+%\textbf{异常场景} & \textbf{恢复方案} \\
+%\hline
+%登录失败 & 提示用户检查账号密码 \\
+%\hline
+%并发冲突 & 提示用户刷新页面后重试 \\
+%\hline
+%提交失败 & 保留数据，提示重试 \\
+%\hline
+%网络错误 & 提示检查网络，保留本地数据 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+\section{安全详细设计}
+
+\subsection{身份校验逻辑}
+
+\begin{enumerate}
+    \item \textbf{JWT过滤器}：
+    \begin{itemize}
+        \item 从请求头获取Authorization
+        \item 验证Bearer Token格式
+        \item 解析JWT，验证签名和过期时间
+        \item 构造Authentication写入SecurityContext
+        \item 放行请求
+    \end{itemize}
+    \item \textbf{方法级权限控制}：
+    \begin{itemize}
+        \item \texttt{@PreAuthorize("hasRole('admin')")} 管理员操作
+        \item \texttt{@PreAuthorize("hasRole('teacher') or \#paperId == authentication.principal.id")} 论文操作
+    \end{itemize}
+\end{enumerate}
+
+%\subsection{数据加密处理设计}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{数据加密方案}
+%\begin{tabular}{|p{3cm}|p{4cm}|p{7cm}|}
+%\hline
+%\textbf{数据} & \textbf{加密方式} & \textbf{说明} \\
+%\hline
+%用户密码 & BCrypt & 单向哈希，不可逆 \\
+%\hline
+%JWT密钥 & 环境变量 & 不写入代码仓库 \\
+%\hline
+%传输数据 & HTTPS & 生产环境强制启用 \\
+%\hline
+%敏感日志 & 脱敏处理 & 密码/Token不记录 \\
+%\hline
+%\end{tabular}
+%\end{table}
+%
+%\subsection{防攻击处理逻辑}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{防攻击措施}
+%\begin{tabular}{|p{3cm}|p{10cm}|}
+%\hline
+%\textbf{攻击类型} & \textbf{防护措施} \\
+%\hline
+%SQL注入 & JPA参数化查询 \\
+%\hline
+%XSS & 前端转义+后端过滤 \\
+%\hline
+%CSRF & JWT无状态，无需CSRF Token \\
+%\hline
+%暴力破解 & 登录失败提示统一 \\
+%\hline
+%越权访问 & 方法级权限注解 \\
+%\hline
+%重放攻击 & JWT时间戳校验 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+\section{维护详细设计}
+
+%\subsection{日志模块设计}
+%
+%\subsubsection{日志级别}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{日志级别定义}
+%\begin{tabular}{|p{2cm}|p{11cm}|}
+%\hline
+%\textbf{级别} & \textbf{记录内容} \\
+%\hline
+%DEBUG & 详细调试信息 \\
+%\hline
+%INFO & 关键业务操作（登录、提交、批阅） \\
+%\hline
+%WARN & 可恢复的异常（参数校验失败） \\
+%\hline
+%ERROR & 不可恢复的异常 \\
+%\hline
+%\end{tabular}
+%\end{table}
+%
+%\subsubsection{审计日志}
+%所有写操作记录审计日志。
+
+%\subsection{配置项设计}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{配置项定义}
+%\begin{tabular}{|p{3.5cm}|p{4cm}|p{6cm}|}
+%\hline
+%\textbf{配置项} & \textbf{环境变量} & \textbf{说明} \\
+%\hline
+%数据库连接 & MYSQL\_URL & JDBC连接串 \\
+%\hline
+%数据库用户名 & MYSQL\_USER & - \\
+%\hline
+%数据库密码 & MYSQL\_PASSWORD & - \\
+%\hline
+%JWT密钥 & JWT\_SECRET & 至少256位 \\
+%\hline
+%JWT过期时间 & JWT\_EXPIRE\_HOURS & 默认24 \\
+%\hline
+%文件存储路径 & FILE\_STORAGE\_PATH & 本地/OSS \\
+%\hline
+%\end{tabular}
+%\end{table}
+%
+%\subsection{数据备份逻辑}
+%
+%\begin{table}[htbp]
+%\centering
+%\caption{数据备份策略}
+%\begin{tabular}{|p{3cm}|p{4cm}|p{6cm}|}
+%\hline
+%\textbf{数据类型} & \textbf{备份策略} & \textbf{保留周期} \\
+%\hline
+%论文数据 & MySQL全量备份 & 30天 \\
+%\hline
+%审计日志 & 按月归档 & 1年 \\
+%\hline
+%导出文件 & 清理过期任务 & 7天 \\
+%\hline
+%\end{tabular}
+%\end{table}
+
+\section{附录}
+
+\subsection{附录A：状态枚举值汇总}
+
+\begin{table}[htbp]
+\centering
+\caption{状态枚举值汇总}
+\begin{tabular}{|p{3cm}|p{3cm}|p{7cm}|}
+\hline
+\textbf{枚举类型} & \textbf{值} & \textbf{说明} \\
+\hline
+用户角色 & ADMIN, TEACHER, STUDENT & 管理员/教师/学生 \\
+\hline
+用户状态 & ENABLED, DISABLED & 启用/停用 \\
+\hline
+论文类型 & COURSE, GRADUATION, PROJECT & 课程/毕业/项目 \\
+\hline
+论文状态 & DRAFT, EDITING, SUBMITTED, REVIEWING, RETURNED, COMPLETED & 草稿/编辑/已提交/批阅中/已退回/已完成 \\
+\hline
+资源类型 & IMAGE, TABLE & 图片/表格 \\
+\hline
+导出类型 & DOCX, PDF & - \\
+\hline
+导出状态 & PENDING, PROCESSING, SUCCESS, FAIL & - \\
+\hline
+批阅结果 & PASS, RETURN & 通过/退回 \\
+\hline
+\end{tabular}
+\end{table}
+
+%\subsection{附录B：数据库ER图}
+%见 \texttt{./E-R.png}
+
+\end{document}

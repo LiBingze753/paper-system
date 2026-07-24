@@ -1,0 +1,33 @@
+# IDE and local worktrees
+.idea/
+.vscode/
+.worktrees/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+
+# Build output and dependencies
+backend/target/
+admin-web/node_modules/
+admin-web/dist/
+storage/
+
+# Local runtime state
+admin-web/run-logs/
+backend/run-logs/
+backend/localdb/
+
+# LaTeX intermediate files
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc

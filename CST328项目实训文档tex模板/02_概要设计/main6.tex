@@ -1,0 +1,123 @@
+% 调用上级目录公共模板（结构对齐实训概要设计模板）
+\documentclass{../template/softeng}
+
+\begin{document}
+
+% 封面：文档名、项目名、版本
+\doccover{概要设计说明书（数据库与接口设计）}
+{Summer论文管理系统}
+{V1.0}
+
+% 目录
+\tableofcontents
+\newpage
+
+% 修订记录
+\begin{revrecord}
+V1.0 & 2026-07-15 & 数据库与接口组 & 项目组 & 完成数据库ER图、表结构、跨模块接口、需求追踪矩阵设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+\subsection{编写目的}
+本文档为Summer论文管理系统概要设计说明书的数据库与接口分册，基于《需求分析说明书》完成数据库设计、接口规范、跨模块协作相关顶层设计。
+
+\subsection{项目背景}
+本系统为高校软件工程实训开发项目，服务于高校师生。系统建设目标：管理员统一维护学院与论文模板，学生基于模板完成结构化写作并导出DOCX/PDF，教师对课程论文进行在线批阅。
+
+\subsection{定义}
+\begin{itemize}
+    \item JWT：JSON Web Token，用于前后端分离场景下的无状态登录鉴权凭证；
+    \item 角色 Role：系统用户类型，包含管理员（admin）、学生（student）、教师（teacher）；
+    \item 学院 College：组织维度基础数据，用于模板分类与学生选模板范围控制；
+    \item 论文模板 Template：绑定学院与论文类型的格式规范集合，含结构与排版规则；
+    \item 模板版本 Template Version：某次发布的不可变模板快照，含 structure JSON 与 format JSON；
+    \item 论文 Paper：学生基于模板创建的论文文档，含章节树、资源、参考文献；
+    \item 提交快照 Snapshot：论文某次提交的完整状态快照，用于教师批阅；
+    \item 批阅 Review：教师对提交快照的批注、评分与审核结果；
+    \item RESTful API：前后端交互标准接口规范，本系统统一前缀为 \texttt{/api/v1}。
+\end{itemize}
+
+\subsection{参考资料}
+\begin{enumerate}
+    \item GB/T 9386-2008 计算机软件概要设计说明书规范；
+    \item 《Summer论文管理系统需求分析说明书》V1.0；
+    \item 2026软件工程实训项目任务书；
+    \item Web前后端分离开发设计规范；
+    \item MySQL数据库设计开发规范。
+\end{enumerate}
+
+\section{任务概述}
+\subsection{目标}
+完成数据库设计与接口规范建设：
+\begin{enumerate}
+    \item 数据库ER图设计：绘制13张核心表的实体关系图，明确主键、外键、索引；
+    \item 表结构详细定义：每张表的字段类型、约束、默认值、说明；
+    \item 跨模块接口设计：定义58个RESTful API的路径、方法、参数、响应格式；
+    \item 异常码体系：统一错误码定义与处理规范；
+    \item 需求追踪矩阵：建立需求编号与接口、表的映射关系。
+\end{enumerate}
+
+\subsection{运行环境}
+\begin{itemize}
+    \item 服务端：Linux CentOS 7+ / Windows Server 2019；
+    \item Web服务：Nginx 或 Vite 开发服务器；应用容器运行 Spring Boot；
+    \item 数据库：MySQL 8.0；
+    \item 客户端：Chrome、Edge、Firefox 主流现代浏览器。
+\end{itemize}
+
+\section{总体设计}
+\subsection{处理流程}
+\begin{enumerate}
+    \item 管理员创建学院、模板并发布版本；
+    \item 学生登录后选择模板创建论文，绑定特定模板版本；
+    \item 学生编辑章节内容、上传资源图片表格；
+    \item 学生添加参考文献，系统自动生成引用锚点；
+    \item 学生提交论文，生成快照记录当前状态；
+    \item 教师查看学生提交的快照，进行在线批阅；
+    \item 教师给出评分和评语，审核通过或退回修改；
+    \item 学生查看批阅意见，修改后再次提交；
+    \item 论文完成后，学生导出为 DOCX/PDF；
+    \item 系统记录所有操作行为的审计日志。
+\end{enumerate}
+
+\subsection{总体结构和模块外部设计}
+八大独立业务模块：用户权限、学院管理、模板管理、论文编辑、参考文献、提交批阅、导出、审计日志。
+
+\section{接口设计}
+\subsection{外部接口}
+主要接口模块：认证(/api/v1/auth)、学院(/api/v1/colleges)、用户(/api/v1/users)、模板(/api/v1/templates)、论文(/api/v1/papers)、章节(/api/v1/chapters)、资源(/api/v1/resources)、文献(/api/v1/references)、批阅(/api/v1/reviews)、导出(/api/v1/export)、日志(/api/v1/logs)。
+
+接口统一响应格式：\{ "code": 200, "message": "success", "data": {...} \}
+
+\subsection{内部接口}
+主要服务：AuthService、CollegeService、UserService、TemplateService、PaperService、ChapterService、ReferenceService、ReviewService、ExportService。
+
+\section{数据结构设计}
+\subsection{逻辑结构设计}
+13张核心表：sys\_college、sys\_user、tm\_template、tm\_template\_version、paper\_paper、paper\_chapter、res\_resource、ref\_reference、ref\_citation、submission\_snapshot（由sub\_snapshot更名）、rev\_review、exp\_export\_task、audit\_log。
+
+
+submission\_snapshot表字段：id、paper\_id、content\_json、version、operator\_id、operator\_role、snapshot\_type、is\_current、submit\_time
+
+\subsection{逻辑结构设计}
+13张核心表：sys\_college、sys\_user、tm\_template、tm\_template\_version、paper\_paper、paper\_chapter、res\_resource、ref\_reference、ref\_citation、submission\_snapshot、rev\_review、exp\_export\_task、audit\_log。
+
+paper_paper表新增字段：submitted_at、current_snapshot_id、is_locked
+
+\subsection{物理结构设计}
+数据库名称：paper\_gen；字符集：utf8mb4；存储引擎：InnoDB；主键策略：自增ID（BIGINT）。
+
+\section{运行设计}
+JWT无状态认证、乐观锁(@Version)防止并发冲突、异步导出任务、HikariCP连接池。
+
+\section{出错处理设计}
+主要错误码：400(参数错误)、401(未登录)、403(权限不足)、404(不存在)、409(并发冲突)、500(服务器错误)。
+
+\section{安全保密设计}
+BCrypt密码加密、JWT令牌、角色权限控制、数据隔离、操作审计、JPA防SQL注入。
+
+\section{维护设计}
+Flyway数据库迁移、配置管理、SLF4J日志、Actuator监控、备份策略。
+
+\end{document}

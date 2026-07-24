@@ -1,0 +1,74 @@
+5% 调用上级目录公共模板
+\documentclass{../template/softeng}
+
+\begin{document}
+
+\doccover{概要设计说明书（论文批阅与版本管理）}
+{Summer论文管理系统}
+{V1.0}
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-15 & 批阅与版本组 & 项目组 & 完成论文提交、批阅、版本管理设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+\subsection{编写目的}
+本文档为Summer论文管理系统批阅与版本模块概要设计说明书。
+
+\subsection{模块业务目标}
+实现论文提交、快照生成、教师批阅、评分审核、版本追溯完整流程。
+
+\subsection{业务角色定义}
+\begin{itemize}
+    \item 学生：提交论文、查看批阅意见、修改后再次提交
+    \item 教师：查看提交的快照、在线批阅、给出评分、审核通过/退回
+    \item 管理员：监控运行状态
+\end{itemize}
+
+\subsection{总体架构与技术约束}
+采用JWT鉴权、乐观锁防并发、快照不可变设计。
+
+\section{模块功能分解}
+对应需求 FR-060~FR-070：论文提交、快照生成、批阅、评分、审核、版本追溯。
+
+\section{业务流程设计}
+\subsection{论文状态枚举}
+draft(草稿)、editing(编辑中)、submitted(已提交)、reviewing(审核中)、returned(已退回)、completed(已完成)
+
+\subsection{论文状态流转}
+草稿$\rightarrow$编辑中$\rightarrow$已提交$\rightarrow$审核中$\rightarrow$已完成/已退回
+
+\subsection{论文提交与批阅流程}
+学生提交论文$\rightarrow$生成快照$\rightarrow$教师批阅$\rightarrow$评分审核
+
+\section{接口设计}
+\subsection{提交与批阅接口}
+\begin{center}
+\begin{tabular}{|p{0.3\linewidth}|p{0.3\linewidth}|p{0.3\linewidth}|}
+\hline
+方法 & 路径 & 说明 \\
+\hline
+POST & /api/v1/papers/:id/submit & 提交论文 \\
+\hline
+GET & /api/v1/snapshots/:paperId & 获取快照列表 \\
+\hline
+POST & /api/v1/reviews & 提交批阅 \\
+\hline
+GET & /api/v1/reviews/:snapshotId & 获取批阅记录 \\
+\hline
+POST & /api/v1/reviews/:id/score & 评分 \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{出错处理}
+错误码：4001(无法提交)、4002(无法批阅)、4003(状态不允许)、4004(评分无效)
+
+\section{安全设计}
+教师只能批阅所负责学生的论文，学生只能查看自己的批阅记录。
+
+\end{document}

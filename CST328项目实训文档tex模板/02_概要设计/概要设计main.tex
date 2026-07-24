@@ -1,0 +1,334 @@
+% !TeX program = xelatex
+\documentclass{../template/softeng}
+\usepackage{longtable}
+\usepackage{ragged2e}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\emergencystretch}{3em}
+\AtBeginEnvironment{longtable}{\small\sloppy}
+
+\begin{document}
+\sloppy
+
+\doccover{概要设计说明书}
+{在线论文文档自动生成系统}
+{V2.0}
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-14 & 项目组 & 项目组 & 各成员按模块完成概要设计分稿 \\
+\hline
+V2.0 & 2026-07-17 & 项目组 & 项目负责人 & 汇总成员稿，并按完整实现统一架构、接口、数据与状态设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+
+\subsection{编写目的}
+本文档给出在线论文文档自动生成系统的总体技术方案，明确系统边界、分层架构、模块职责、跨模块流程、接口关系、数据组织、运行控制以及安全维护策略。本文档是详细设计、编码实现、集成测试、部署验收和后续维护的共同依据。
+
+本文档面向项目负责人、前后端开发人员、测试人员、部署维护人员以及参与验收的教师。各模块的字段级、类级和算法级设计见《详细设计说明书》。
+
+\subsection{项目背景}
+高校课程论文、毕业论文和项目设计论文具有不同的结构和排版规范。传统文字处理方式需要学生重复设置标题、页边距、行距、页眉页脚、图表和参考文献格式，容易出现格式不统一、草稿丢失和版本混乱。课程论文在教师批阅环节还存在文件反复传递、批注意见分散和历史版本难以追踪的问题。
+
+本系统以学院论文模板为基础，为管理员提供学院、用户和模板版本管理，为学生提供结构化在线写作、素材与文献管理、云端保存、全文预览和标准文档导出，为教师提供课程论文快照批阅、精确批注、退回修改、评分通过和历史追踪能力。
+
+\subsection{术语与缩略语}
+\begin{longtable}{|p{0.22\linewidth}|p{0.68\linewidth}|}
+\hline
+\textbf{术语} & \textbf{说明} \\ \hline
+JWT & JSON Web Token，前后端分离系统中的登录凭证。 \\ \hline
+模板版本 & 模板发布时形成的不可变结构与格式快照，已有论文始终绑定创建时版本。 \\ \hline
+结构化正文 & 以 Tiptap/ProseMirror JSON 保存的章节内容，包含段落、标题、图片、表格和引用节点。 \\ \hline
+论文快照 & 学生每次提交时由服务端组装的不可变论文数据，用于教师批阅和历史追踪。 \\ \hline
+乐观锁 & 通过 \texttt{lockVersion} 检测并发覆盖，版本不一致时返回 HTTP 409。 \\ \hline
+文内引用 & 正文中的引用节点，仅保存参考文献编号，展示序号由文献当前顺序计算。 \\ \hline
+受控资源 & 上传后由系统生成存储键、按论文归属鉴权访问的 PNG/JPEG 图片。 \\ \hline
+\end{longtable}
+
+\subsection{设计依据}
+\begin{enumerate}
+    \item 《在线论文文档自动生成系统需求分析说明书》V1.0；
+    \item 项目原始需求说明《论文生成系统》；
+    \item 项目 Flyway V1--V4 数据库迁移、REST API 与现有前后端实现；
+    \item GB/T 9386--2008《计算机软件概要设计说明书规范》；
+    \item 项目组六人模块分工形成的概要设计与详细设计分稿。
+\end{enumerate}
+
+\section{任务概述}
+
+\subsection{建设目标}
+系统需要形成可部署、可演示、可追踪的完整闭环：管理员发布不同学院和论文类型的模板；学生基于冻结模板版本完成在线写作、保存、预览和导出；课程论文可提交给指定教师，教师基于不可变快照完成批注、退回或通过，双方能够查看全过程历史。
+
+\subsection{系统范围}
+\begin{longtable}{|p{0.18\linewidth}|p{0.72\linewidth}|}
+\hline
+\textbf{范围} & \textbf{内容} \\ \hline
+范围内 & 登录注册、角色鉴权、用户与学院管理；模板结构/格式的可视化配置、发布、启停和版本；三类论文创建与章节初始化；结构化正文、图片、网格表/三线表、参考文献和文内引用；手动/自动保存与冲突检测；整篇预览；真实 DOCX/PDF；三类论文提交、精确批注、退回、重提、评分、通过和历史。 \\ \hline
+范围外 & 自动生成论文内容、论文查重与降重、公式编辑、多人实时协作、第三方教务系统对接、JWT 黑名单、异步导出队列和全文审计检索。 \\ \hline
+\end{longtable}
+
+\subsection{用户角色与权限}
+\begin{longtable}{|p{0.16\linewidth}|p{0.25\linewidth}|p{0.49\linewidth}|}
+\hline
+\textbf{角色} & \textbf{主要入口} & \textbf{权限边界} \\ \hline
+管理员 & 用户、学院、模板管理 & 管理基础数据和模板版本；可查看管理范围数据，但不直接修改学生论文正文。 \\ \hline
+学生 & 我的论文、创建、编辑、预览、历史 & 只能访问本人论文；仅在可编辑状态维护正文、图片和文献；三类论文提交后只读。 \\ \hline
+教师 & 待批阅、快照批阅、历史 & 只能访问分配给本人的课程论文；在当前提交快照上批注、退回或通过。 \\ \hline
+\end{longtable}
+
+权限控制由服务端同时校验身份、角色、论文归属、教师分配关系和论文状态。前端菜单与按钮隐藏仅用于改善交互，不作为安全边界。
+
+\subsection{运行环境}
+\begin{itemize}
+    \item 后端：Java 17、Spring Boot 3.3.5、Spring Security、Spring Data JPA、Flyway；
+    \item 数据库：MySQL 8，字符集 \texttt{utf8mb4}；测试使用兼容模式数据库；
+    \item 前端：Vue 3、Vite 6、Element Plus、Tiptap 3；
+    \item 文档生成：Apache POI 5.5.1 生成 DOCX，OpenHTMLToPDF/PDFBox 1.1.37 生成 PDF；
+    \item 部署：Nginx 托管前端并反向代理，Spring Boot 独立进程，本地磁盘保存图片；
+    \item 客户端：Chrome、Edge、Firefox 等主流桌面浏览器，Word/WPS 和常用 PDF 阅读器。
+\end{itemize}
+
+\subsection{条件与限制}
+\begin{enumerate}
+    \item 论文创建后必须固定模板版本，模板新版本不得改变已有论文；
+    \item 三类论文创建草稿时教师可选，提交前必须选择同学院启用教师并进入在线批阅；
+    \item 章节正文以结构化 JSON 为权威数据，并保留纯文本兼容字段；
+    \item 图片仅支持 PNG/JPEG，最大 5 MiB，禁止以原文件名直接构造存储路径；
+    \item 当前导出采用同步下载，不依赖 Redis、消息队列或导出任务轮询；
+    \item 已提交快照和历史批阅记录不可被普通编辑操作覆盖。
+\end{enumerate}
+
+\section{总体设计}
+
+\subsection{架构风格}
+系统采用前后端分离的模块化单体架构。浏览器只通过 HTTPS REST API 访问后端；后端按控制器、应用服务、领域/文档服务、持久层分层；MySQL 保存业务数据，本地受控目录保存图片文件。该架构适合一周实训的部署规模，同时保留清晰的模块边界。
+
+\begin{center}
+\begin{tabular}{|p{0.18\linewidth}|p{0.70\linewidth}|}
+\hline
+\textbf{层次} & \textbf{组成与职责} \\ \hline
+表示层 & Vue 页面、路由守卫、公共布局、Tiptap 编辑器、模板设计器、分页预览和批阅组件。 \\ \hline
+接口层 & Spring MVC 控制器、DTO、统一响应、参数校验和异常转换。 \\ \hline
+业务层 & 账户、学院/用户、模板、论文、章节/资源、文献/引用、预览/导出、提交/批阅服务。 \\ \hline
+文档层 & 结构化正文解析、模板规则解析、统一论文模型、XHTML/DOCX/PDF 渲染和快照选区校验。 \\ \hline
+持久层 & JPA Repository、Flyway V1--V4、MySQL 事务和乐观/悲观并发控制。 \\ \hline
+基础设施层 & JWT、文件存储、日志、Nginx、外置配置和备份。 \\ \hline
+\end{tabular}
+\end{center}
+
+\subsection{核心设计思想}
+\begin{enumerate}
+    \item \textbf{结构与版式分离：}论文正文描述“写了什么”，模板版本描述“如何排版”。
+    \item \textbf{一次组装、多种输出：}服务端将论文、模板、章节、资源、文献组装为统一文档模型，再生成网页预览、DOCX 和 PDF。
+    \item \textbf{版本冻结：}模板版本和提交快照均不可变，保证写作、导出和批阅过程可重复。
+    \item \textbf{服务端授权：}任何子资源操作都反查所属论文，不信任客户端单独提交的 \texttt{paperId}。
+    \item \textbf{兼容演进：}V1--V3 纯文本数据可继续读取；首次结构化保存时同步写回规范纯文本。
+\end{enumerate}
+
+\subsection{模块划分与职责}
+\begin{longtable}{|p{0.09\linewidth}|p{0.17\linewidth}|p{0.35\linewidth}|p{0.28\linewidth}|}
+\hline
+\textbf{编号} & \textbf{模块} & \textbf{主要职责} & \textbf{主要协作模块} \\ \hline
+SD-01 & 账户与鉴权 & 登录、注册、退出、当前用户、密码修改、JWT 校验、401 会话处理。 & 全部受保护模块 \\ \hline
+SD-02 & 学院与用户 & 学院 CRUD、用户 CRUD、冻结、重置密码、教师/学生学院归属。 & 鉴权、模板、论文 \\ \hline
+SD-03 & 模板管理 & 结构/格式可视化配置、校验、预览、发布新版本、启停、版本查询。 & 论文创建、预览导出 \\ \hline
+SD-04 & 论文与章节 & 三类论文创建、列表、详情、标题、删除、章节树生成、正文保存和锁版本。 & 模板、资源、文献、批阅 \\ \hline
+SD-05 & 编辑器与资源 & 结构化正文编辑、自动/手动保存、图片上传下载删除、资源引用保护。 & 论文、文献、渲染 \\ \hline
+SD-06 & 文献与引用 & 文献 CRUD、连续排序、正文引用同步、删除保护和导出排版。 & 编辑器、渲染 \\ \hline
+SD-07 & 预览与导出 & 统一文档模型、整篇 XHTML 预览、同步 DOCX/PDF 下载。 & 模板、论文、资源、文献 \\ \hline
+SD-08 & 提交与批阅 & 课程论文快照、锁定、待批列表、精确批注、退回/重提/通过、时间线。 & 论文、文档模型、鉴权 \\ \hline
+SD-09 & 公共支撑 & 统一响应、异常处理、迁移、初始化数据、验证脚本、部署配置。 & 全部模块 \\ \hline
+\end{longtable}
+
+\subsection{模块依赖约束}
+模板模块向论文与渲染模块提供只读版本数据；论文创建由 \texttt{PaperCrudService} 负责，章节/资源由独立服务负责，提交批阅由 \texttt{PaperService} 负责。预览与两种导出只依赖统一的 \texttt{PaperDocumentModel}，不在各渲染器中重复查询业务表。提交服务通过快照组装器获取完整数据，不接受客户端提交的正文作为权威快照。
+
+\section{主要业务流程}
+
+\subsection{模板发布与论文创建}
+\begin{enumerate}
+    \item 管理员维护学院、用户以及模板基本信息；
+    \item 通过结构设计器配置封面、声明、摘要、正文、参考文献和附录，通过格式设计器配置页面、字体、段落、页眉页脚；
+    \item 服务端执行类型化校验并发布不可变版本，更新模板当前版本号；
+    \item 学生按学院和论文类型选择启用模板；课程论文同时选择同学院教师；
+    \item 服务端绑定当前模板版本，并按结构定义一次性生成固定章节树。
+\end{enumerate}
+
+\subsection{编辑、保存与恢复}
+\begin{enumerate}
+    \item 学生进入论文编辑页，系统加载冻结模板、章节树、资源和参考文献；
+    \item Tiptap 编辑器维护结构化正文，图片和引用节点只记录相应业务 ID；
+    \item 前端防抖自动保存，也允许手动保存；离开章节、预览、导出或提交前强制刷新待保存内容；
+    \item 后端校验节点白名单、资源/文献归属和 \texttt{lockVersion}；成功后版本加一，冲突返回 409；
+    \item 刷新页面后从云端读取正文 JSON，旧纯文本章节由服务端规范化为段落结构。
+\end{enumerate}
+
+\subsection{预览与导出}
+论文作者或有权教师请求预览/导出后，系统进行归属校验，读取论文绑定的模板版本，组装章节、图片、表格、引用和文献。XHTML 渲染器生成受控页面内容供 A4 分页预览；DOCX 渲染器通过 Apache POI 写入样式、页眉页脚、图片、表格和文献；PDF 渲染器将同源 XHTML/CSS 转为 PDF。三条路径均为同步请求，不创建导出任务。
+
+\subsection{论文提交与批阅}
+\begin{enumerate}
+    \item 学生提交本人课程论文；服务端锁定论文行并检查状态、教师和内容变化；
+    \item 快照组装器将论文、冻结模板、章节及资源、参考文献组装为 JSON，写入新版本快照；
+    \item 论文进入 \texttt{submitted} 并锁定，指定教师在待批列表中可见；
+    \item 教师阅读当前快照，选中文本创建精确批注；服务端重新计算并核验选区；
+    \item 教师退回时填写原因，论文进入 \texttt{returned} 并解锁；学生修改后生成下一版本快照；
+    \item 教师通过时填写总评、0--100 分和等级，论文进入 \texttt{completed} 并保持只读；
+    \item 快照、批注、批阅记录和状态日志共同形成双方可见的时间线。
+\end{enumerate}
+
+\section{接口设计}
+
+\subsection{用户界面接口}
+\begin{longtable}{|p{0.20\linewidth}|p{0.25\linewidth}|p{0.45\linewidth}|}
+\hline
+\textbf{用户} & \textbf{主要页面} & \textbf{交互重点} \\ \hline
+公共 & 登录、注册 & 会话建立、登录失败、学院选择和 401 自动退出。 \\ \hline
+管理员 & 用户、学院、模板列表/编辑/详情 & 数据维护、模板筛选、可视化结构与格式、版本发布和预览。 \\ \hline
+学生 & 论文列表/创建/编辑/预览/历史 & 三类论文创建、章节切换、保存状态、图表/引用、导出和课程提交。 \\ \hline
+教师 & 待批阅、批阅详情 & 不可变快照、文本选区批注、总评、退回和通过。 \\ \hline
+\end{longtable}
+
+\subsection{REST 接口分组}
+所有接口统一使用 \texttt{/api/v1} 前缀和 JSON 响应 \texttt{\{code,message,data\}}；下载接口返回二进制文件。主要接口组如下。
+
+\begin{longtable}{|p{0.19\linewidth}|p{0.29\linewidth}|p{0.42\linewidth}|}
+\hline
+\textbf{接口组} & \textbf{基础路径} & \textbf{能力} \\ \hline
+认证 & \texttt{/auth} & 登录、注册、退出、当前用户、注册学院、修改密码。 \\ \hline
+学院/用户 & \texttt{/colleges}、\texttt{/users} & 管理员维护学院和用户、冻结账户和重置密码。 \\ \hline
+模板 & \texttt{/templates} & 筛选、详情、创建、更新发版、启停和历史版本。 \\ \hline
+论文/章节 & \texttt{/papers} & 创建、列表、教师候选、详情、标题、删除、章节保存。 \\ \hline
+资源 & \texttt{/resources} & 上传、列表、受保护内容下载和删除图片。 \\ \hline
+文献 & \texttt{/papers/\{id\}/references} & 文献维护、删除保护和重排序。 \\ \hline
+预览/导出 & \texttt{/papers/\{id\}/preview}、\texttt{/export} & 整篇预览以及 DOCX/PDF 同步下载。 \\ \hline
+提交/批阅 & \texttt{/papers/submit}、\texttt{/reviews} & 提交、待批、快照、批阅以及论文历史与批注。 \\ \hline
+\end{longtable}
+
+\subsection{内部接口}
+\begin{itemize}
+    \item JWT 过滤器从请求头解析用户并建立 \texttt{LoginUser} 上下文；
+    \item 模板编解码器把 JSON 规范化为稳定结构，供模板服务、创建服务和渲染器共用；
+    \item \texttt{PaperDocumentAssembler} 向预览、DOCX 和 PDF 渲染器提供同一文档模型；
+    \item \texttt{PaperSnapshotAssembler} 向提交服务提供完整快照，禁止客户端覆盖服务端论文数据；
+    \item \texttt{CitationService} 在章节保存时从正文节点同步引用关系表。
+\end{itemize}
+
+\subsection{文件与配置接口}
+图片存储根目录由 \texttt{PAPER\_STORAGE\_DIR} 配置；PDF 中文字体由 \texttt{PAPER\_CJK\_FONT} 配置；数据源、JWT 密钥和有效期通过环境或配置文件提供。存储键使用 UUID，读取文件前再次校验资源和论文权限。
+
+\section{数据结构设计}
+
+\subsection{核心实体关系}
+学院包含用户并拥有模板；模板拥有多个不可变版本；学生论文绑定一个模板版本，并拥有章节、资源、参考文献、引用、提交快照、批注、批阅记录和状态日志。课程论文还关联一名教师。章节形成父子树，资源和引用均归属于具体章节。
+
+\subsection{活动业务表}
+\begin{longtable}{|p{0.23\linewidth}|p{0.67\linewidth}|}
+\hline
+\textbf{表名} & \textbf{用途} \\ \hline
+\texttt{sys\_college}、\texttt{sys\_user} & 学院、三类用户、角色、状态和学院归属。 \\ \hline
+\texttt{tm\_template}、\texttt{tm\_template\_version} & 模板基本信息、当前版本、不可变结构/格式 JSON。 \\ \hline
+\texttt{paper\_paper}、\texttt{paper\_chapter} & 论文主记录、模板版本、状态/锁定、章节树、正文和乐观锁。 \\ \hline
+\texttt{res\_resource} & 图片元数据、章节归属、MIME、大小和存储键。 \\ \hline
+\texttt{ref\_reference}、\texttt{ref\_citation} & 参考文献、连续序号以及正文引用关系。 \\ \hline
+\texttt{sub\_snapshot} & 每次论文提交的不可变内容快照和当前版本标志。 \\ \hline
+\texttt{annotation} & 教师批注、文本范围、选中原文、结构化锚点和回复状态。 \\ \hline
+\texttt{review\_record}、\texttt{paper\_status\_log} & 退回/通过结果、评分等级以及状态变化时间线。 \\ \hline
+\end{longtable}
+
+V1 中的 \texttt{rev\_review}、\texttt{exp\_export\_task} 和 \texttt{audit\_log} 为早期兼容/预留结构，当前批阅分别以 \texttt{annotation}、\texttt{review\_record} 为准，当前导出为同步下载，业务代码不依赖导出任务表。详细字段和 V1--V4 演进见《详细设计说明书》。
+
+\subsection{数据完整性原则}
+\begin{itemize}
+    \item 用户名、学院编码、模板版本、文献序号和快照版本具有唯一约束；
+    \item 论文必须关联学生和模板版本，课程论文必须关联教师；
+    \item 子资源必须与请求论文一致，悬空图片或文献引用在保存/导出前被拒绝；
+    \item 模板版本、提交快照和历史记录只读；
+    \item 删除论文级联清理业务数据，物理图片在事务提交后删除。
+\end{itemize}
+
+\section{运行设计}
+
+\subsection{部署组合}
+生产环境由浏览器、Nginx、Spring Boot 服务、MySQL 和图片存储目录构成。Nginx 提供前端静态资源并将 \texttt{/api} 反向代理至后端。单体后端内部按模块协作，不需要 Redis 或消息队列。
+
+\subsection{运行控制}
+\begin{enumerate}
+    \item 前端启动时恢复本地令牌并调用当前用户接口；401 时清除会话并跳转登录；
+    \item 服务端先认证，再进行角色与数据归属校验，最后执行状态与业务规则；
+    \item 模板发布、论文创建、章节保存、文献排序、提交和批阅使用事务；
+    \item 章节保存使用乐观锁，提交和批阅对论文行加写锁；
+    \item 导出和提交前，前端强制完成尚未发送的防抖保存。
+\end{enumerate}
+
+\subsection{性能与容量}
+普通查询和保存目标响应时间为 2 秒以内，常规页面主要内容在正常网络下 3 秒以内可用。图片最大 5 MiB；结构化正文大小、节点深度和表格规模由服务端限制。文档导出采用同步方式，适合课程实训规模；若未来出现大规模并发，再独立设计异步任务系统。
+
+\section{出错处理设计}
+
+\subsection{错误分类}
+\begin{longtable}{|p{0.14\linewidth}|p{0.24\linewidth}|p{0.52\linewidth}|}
+\hline
+\textbf{HTTP} & \textbf{类别} & \textbf{处理} \\ \hline
+400/422 & 参数或业务校验 & 返回具体可修正原因，不写入部分数据；结构化内容错误定位到节点或字段。 \\ \hline
+401 & 未登录或令牌失效 & 前端清除会话并跳转登录。 \\ \hline
+403 & 角色、归属或状态禁止 & 不泄露目标数据，页面提示无权限。 \\ \hline
+404 & 业务对象或物理文件不存在 & 返回统一不存在信息，避免跨用户枚举。 \\ \hline
+409 & 乐观锁或引用冲突 & 保留本地编辑内容，提示刷新；先移除正文引用再删除资源/文献。 \\ \hline
+500 & 数据库、文件或渲染异常 & 事务回滚，用户收到通用错误，详细堆栈写服务端日志。 \\ \hline
+\end{longtable}
+
+\subsection{恢复策略}
+自动保存失败不得清空编辑器；数据库写入与物理文件操作通过事务同步回调避免部分成功；导出失败不改变论文正文；MySQL、图片目录和外置配置纳入定期备份。模板版本和提交快照提供业务级历史恢复依据。
+
+\section{安全保密设计}
+\begin{enumerate}
+    \item 密码使用不可逆哈希存储，JWT 密钥不写入仓库；
+    \item Spring Security 对受保护接口统一认证，服务层再次执行角色、归属和状态校验；
+    \item 前端不提交可信身份，教师 ID、学生 ID 以 JWT 和数据库关系为准；
+    \item 结构化 JSON 使用白名单解析，预览由服务端转义生成 XHTML，避免持久化 XSS；
+    \item 文件同时校验声明 MIME 与二进制签名，UUID 存储并验证规范化路径；
+    \item 导出、图片下载和快照查询均执行论文可见性检查；
+    \item 数据库使用参数化持久化接口，部署启用 HTTPS、最小权限账户和安全响应头。
+\end{enumerate}
+
+\section{维护与测试设计}
+
+\subsection{维护策略}
+数据库结构只通过新增 Flyway 迁移演进，不修改已发布脚本；结构化正文和模板 JSON 通过编解码器集中升级；配置外置；日志覆盖登录异常、权限拒绝、保存冲突、模板发布、提交、批阅和导出失败。原始成员稿保留用于追溯，汇总文档作为当前设计基线。
+
+\subsection{质量门禁}
+\texttt{scripts/verify.ps1} 统一执行后端测试、前端测试、生产构建、API 源码契约和 Git 空白检查。文档生成模块通过 Apache POI、PDFBox 重新打开文件验证内容；核心测试覆盖权限隔离、迁移升级、模板绑定、正文白名单、资源/引用保护、快照不可变、批注锚点和状态机。
+
+\subsection{需求追踪}
+\begin{longtable}{|p{0.18\linewidth}|p{0.30\linewidth}|p{0.42\linewidth}|}
+\hline
+\textbf{模块} & \textbf{对应需求} & \textbf{主要验收证据} \\ \hline
+SD-01--03 & FR-001--013 & 安全配置、账户/学院/模板服务与前端角色路由测试。 \\ \hline
+SD-04--06 & FR-020--041 & 论文 CRUD、章节保存、富文本、图片、表格、文献与引用测试。 \\ \hline
+SD-07 & FR-050--052 & XHTML、DOCX、PDF 渲染器及文件重新打开测试。 \\ \hline
+SD-08 & FR-060--070 & 提交快照、教师隔离、精确批注、退回/重提/通过和历史测试。 \\ \hline
+\end{longtable}
+
+\appendix
+\section{论文状态定义}
+\begin{longtable}{|p{0.18\linewidth}|p{0.34\linewidth}|p{0.38\linewidth}|}
+\hline
+\textbf{状态} & \textbf{含义} & \textbf{主要进入条件} \\ \hline
+\texttt{draft} & 新建草稿，可编辑 & 创建论文或尚未形成编辑状态。 \\ \hline
+\texttt{editing} & 编辑中，可继续保存 & 兼容既有业务状态。 \\ \hline
+\texttt{submitted} & 已提交并锁定 & 学生提交课程论文并生成快照。 \\ \hline
+\texttt{reviewing} & 批阅中，只读 & 兼容既有业务状态；当前待批流程以已提交快照为核心。 \\ \hline
+\texttt{returned} & 已退回并解锁 & 指定教师填写原因后退回。 \\ \hline
+\texttt{completed} & 已通过并完成 & 指定教师评分、评级并通过。 \\ \hline
+\end{longtable}
+
+三类论文的合法主流程均为：\texttt{draft/editing} $\rightarrow$ \texttt{submitted} $\rightarrow$ \texttt{returned} $\rightarrow$ \texttt{submitted}，或 \texttt{submitted} $\rightarrow$ \texttt{completed}。提交前必须绑定教师，提交后进入统一教师批阅状态机。
+
+\section*{结语}
+本概要设计统一了六名成员负责模块的架构和协作边界，并以当前完整实现为唯一事实来源。详细设计、接口文档、数据库迁移和测试用例必须持续保持同一套术语、状态、权限和数据模型。
+
+\end{document}

@@ -1,0 +1,537 @@
+\documentclass{../template/softeng}
+
+\begin{document}
+
+\doccover{答辩报告}
+{在线论文文档自动生成系统}
+{V1.0}
+
+\newpage
+\section*{项目信息}
+\begin{center}
+\zihao{4}
+\begin{tabular}{|p{0.3\linewidth}|p{0.6\linewidth}|}
+\hline
+项目名称 & 在线论文文档自动生成系统 \\
+\hline
+项目成员 & 42436026 朱思远、42411025 赵识开、42111059 吴梓豪、42411057 周钰凯、42411155 李秉泽、42411139 付成龙 \\
+\hline
+实训课程 & 软件工程 \\
+\hline
+完成日期 & 2026年7月 \\
+\hline
+\end{tabular}
+\end{center}
+\newpage
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-24 & 项目组 & 答辩组 & 初稿完成 \\
+\hline
+\end{revrecord}
+
+\newpage
+
+\section{项目概述}
+
+\subsection{项目背景}
+
+高校课程论文、毕业论文和项目设计论文通常具有明确且复杂的格式规范。学生使用传统文字处理软件写作时，需要手动设置字体、字号、行距、页边距、页眉页脚、标题层级和参考文献格式，容易出现格式不统一、排版错误和版本混乱。教师批阅课程论文时，也常面临文件往返传递、批注意见分散以及修改历史难以追踪的问题。
+
+本项目拟建设一套Web端在线论文编辑与标准化文档生成系统，以学院论文模板为依据，为学生提供结构化论文写作、素材插入、参考文献管理、草稿保存、全文预览和Word/PDF导出能力，同时为课程论文提供在线提交、教师批阅、退回修改和版本留痕功能。
+
+\subsection{建设目标}
+
+\begin{enumerate}
+\item 统一管理各学院、各论文类型的格式模板和版本。
+\item 提供结构化在线编辑环境，降低学生手工排版成本。
+\item 保证网页预览与导出文档结构完整、格式规范。
+\item 建立三类论文提交、批阅、退回、重提和留痕的闭环。
+\item 通过角色权限和数据归属控制保护论文及批阅数据。
+\end{enumerate}
+
+\subsection{成功标准}
+
+当管理员能够发布可用模板，学生能够基于模板完成论文写作并正确导出DOCX和PDF，教师能够完成课程论文批阅与退回，且系统能够保存完整版本记录、正确隔离三类角色权限时，可认为项目达到基本成功标准。
+
+\section{技术架构}
+
+\subsection{技术栈}
+
+\begin{center}
+\zihao{5}
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{层级} & \textbf{技术选型} & \textbf{版本} \\
+\hline
+后端框架 & Spring Boot & 3.3.5 \\
+\hline
+数据持久层 & Spring Data JPA & - \\
+\hline
+数据库 & MySQL & 8.0 \\
+\hline
+数据库迁移 & Flyway & - \\
+\hline
+前端框架 & Vue & 3.x \\
+\hline
+构建工具 & Vite & 6.x \\
+\hline
+UI组件库 & Element Plus & - \\
+\hline
+富文本编辑器 & Tiptap/ProseMirror & - \\
+\hline
+Word生成 & Apache POI & 5.5.1 \\
+\hline
+PDF生成 & OpenHTMLToPDF & 1.1.37 \\
+\hline
+认证方式 & JWT & - \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{系统架构}
+
+系统采用前后端分离架构，前端使用Vue 3 + Vite构建，后端使用Spring Boot构建，通过RESTful API进行通信。
+
+\begin{center}
+\begin{tabular}{|p{0.45\linewidth}|p{0.45\linewidth}|}
+\hline
+\textbf{前端模块} & \textbf{后端模块} \\
+\hline
+登录注册模块 & 认证模块 \\
+\hline
+论文编辑器模块 & 论文管理模块 \\
+\hline
+模板管理模块 & 模板管理模块 \\
+\hline
+预览与导出模块 & 文档渲染模块 \\
+\hline
+教师批阅模块 & 批阅模块 \\
+\hline
+学院用户管理模块 & 学院用户管理模块 \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{项目结构}
+
+\begin{center}
+\begin{tabular}{|p{0.2\linewidth}|p{0.7\linewidth}|}
+\hline
+\textbf{目录} & \textbf{说明} \\
+\hline
+admin-web/ & Vue 3前端应用，包含API客户端、组件、路由、视图等 \\
+\hline
+backend/ & Spring Boot后端，包含控制器、服务、实体、DTO等 \\
+\hline
+docs/ & 项目需求、设计、接口等文档 \\
+\hline
+CST328项目实训文档tex模板/ & 需求分析、概要设计、详细设计等LaTeX文档 \\
+\hline
+.workflow/ & GitHub Actions流水线配置 \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{功能模块}
+
+\subsection{核心功能矩阵}
+
+\begin{center}
+\zihao{5}
+\begin{tabular}{|p{0.05\linewidth}|p{0.15\linewidth}|p{0.45\linewidth}|p{0.1\linewidth}|}
+\hline
+\textbf{编号} & \textbf{模块名称} & \textbf{核心功能} & \textbf{优先级} \\
+\hline
+M01 & 账户与权限 & 登录、退出、角色鉴权、数据归属校验 & P0 \\
+\hline
+M02 & 学院管理 & 学院新增、编辑、删除、启停与模板绑定 & P1 \\
+\hline
+M03 & 模板管理 & 模板创建、结构配置、格式配置、预览、发布与版本 & P0 \\
+\hline
+M04 & 论文管理 & 创建论文、查询论文、状态控制、历史论文续写 & P0 \\
+\hline
+M05 & 在线编辑 & 章节编辑、富文本、图片、表格 & P0 \\
+\hline
+M06 & 参考文献 & 文献录入、排序、引用关联、自动排版 & P0 \\
+\hline
+M07 & 草稿保存 & 自动保存、手动保存、失败恢复 & P0 \\
+\hline
+M08 & 预览与导出 & 全文分页预览、DOCX/PDF生成与下载 & P0 \\
+\hline
+M09 & 论文提交 & 教师校验、完整性检查、提交锁定 & P0 \\
+\hline
+M10 & 教师批阅 & 批注、评语、评分、通过、退回 & P0 \\
+\hline
+M11 & 版本与记录 & 提交快照、批阅历史、重提记录 & P1 \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{角色权限}
+
+\begin{center}
+\zihao{5}
+\begin{tabular}{|p{0.2\linewidth}|p{0.2\linewidth}|p{0.2\linewidth}|p{0.2\linewidth}|}
+\hline
+\textbf{功能} & \textbf{管理员} & \textbf{学生} & \textbf{教师} \\
+\hline
+登录系统 & 允许 & 允许 & 允许 \\
+\hline
+维护学院信息 & 允许 & 禁止 & 禁止 \\
+\hline
+管理论文模板 & 允许 & 只读可选 & 禁止 \\
+\hline
+创建和编辑论文 & 禁止 & 仅本人 & 禁止 \\
+\hline
+预览和导出论文 & 禁止 & 仅本人 & 仅已提交给本人 \\
+\hline
+提交课程论文 & 禁止 & 仅本人 & 禁止 \\
+\hline
+批注、评分和退回 & 禁止 & 禁止 & 仅分配给本人 \\
+\hline
+查看历史批阅记录 & 管理范围内 & 仅本人 & 仅分配给本人 \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{论文状态流转}
+
+论文状态流转图如下：
+
+\begin{center}
+draft $\rightarrow$ editing $\rightarrow$ submitted $\rightarrow$ reviewing $\rightarrow$ returned
+\end{center}
+
+\begin{center}
+\verb|                    ↓                         |
+\end{center}
+
+\begin{center}
+completed
+\end{center}
+
+状态说明：
+\begin{itemize}
+\item \textbf{draft（草稿）}：论文刚创建，可编辑
+\item \textbf{editing（编辑中）}：学生正在撰写，可编辑
+\item \textbf{submitted（已提交）}：已提交等待批阅，锁定
+\item \textbf{reviewing（批阅中）}：教师正在批阅
+\item \textbf{returned（已退回）}：教师退回，学生可修改
+\item \textbf{completed（已完成）}：批阅通过，论文归档
+\end{itemize}
+
+\section{核心特性与关键技术}
+
+\subsection{模板版本化管理}
+
+系统采用版本化模板设计，核心要点如下：
+\begin{itemize}
+\item 模板更新时创建新版本，形成不可变快照
+\item 已创建论文绑定创建时的模板版本
+\item 论文导出时使用冻结版本的格式规则
+\item 模板更新不会影响已有论文
+\end{itemize}
+
+实现方式：通过tm\_template\_version表记录每个模板的多个版本，论文创建时保存template\_version\_id，导出时读取该版本确保格式一致性。
+
+\subsection{论文快照机制}
+
+每次提交生成独立不可变快照：
+\begin{itemize}
+\item 快照包含提交时的完整论文数据
+\item 教师批阅基于快照，不受学生后续修改影响
+\item 快照支持历史追溯和版本对比
+\end{itemize}
+
+实现方式：通过submission\_snapshot表存储每次提交的完整内容Json，保证数据不可变性。
+
+\subsection{并发控制}
+
+采用乐观锁 + 行级锁双重机制：
+\begin{itemize}
+\item lock\_version字段实现JPA乐观锁
+\item 提交和批阅事务获取SELECT FOR UPDATE行级写锁
+\item 冲突返回HTTP 409状态码
+\item 快照版本唯一约束数据库层面防止重复提交
+\end{itemize}
+
+\subsection{精确批注}
+
+\begin{itemize}
+\item 基于不可变快照进行选区校验
+\item 记录rangeStart、rangeEnd、selectedText
+\item 服务端生成anchorJson确保批注准确性
+\item 早期章节级批注继续兼容
+\end{itemize}
+
+\subsection{文档导出}
+
+\begin{itemize}
+\item \textbf{DOCX}：使用Apache POI模板驱动生成
+\item \textbf{PDF}：使用OpenHTMLToPDF转换XHTML
+\item 支持页面设置、标题层级、图片、表格、引用和参考文献
+\item 导出时读取论文绑定的模板版本，确保格式统一
+\end{itemize}
+
+\section{数据库设计}
+
+\subsection{核心数据表}
+
+\begin{center}
+\zihao{5}
+\begin{tabular}{|p{0.25\linewidth}|p{0.4\linewidth}|p{0.25\linewidth}|}
+\hline
+\textbf{表名} & \textbf{用途} & \textbf{关键字段} \\
+\hline
+sys\_user & 用户与角色 & username, password\_hash, role, college\_id \\
+\hline
+sys\_college & 学院 & name, code, status \\
+\hline
+tm\_template & 论文模板 & college\_id, paper\_type, current\_version \\
+\hline
+tm\_template\_version & 模板版本 & template\_id, version\_no, structure\_json, format\_json \\
+\hline
+paper\_paper & 论文主记录 & student\_id, teacher\_id, template\_version\_id, lock\_version, status \\
+\hline
+paper\_chapter & 论文章节 & paper\_id, parent\_id, level\_no, content\_json \\
+\hline
+res\_resource & 图片/表格 & paper\_id, chapter\_id, resource\_type \\
+\hline
+ref\_reference & 参考文献 & paper\_id, authors, title, order\_no \\
+\hline
+submission\_snapshot & 提交快照 & paper\_id, content\_json, version, submit\_time \\
+\hline
+rev\_review & 批阅结果 & snapshot\_id, annotations, review\_result \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{关键约束}
+
+\begin{itemize}
+\item 用户账号全局唯一
+\item 模板版本由(template\_id, version\_no)唯一标识
+\item 论文必须绑定具体template\_version\_id
+\item 提交快照版本(paper\_id, version\_seq)唯一
+\item 参考文献序号(paper\_id, order\_no)唯一
+\end{itemize}
+
+\section{老师可能问的问题}
+
+\subsection{项目基础类问题}
+
+\textbf{问题1：为什么选择前后端分离架构？相比传统JSP/Thymeleaf方案有什么优势？}
+
+答：前后端分离架构的优势包括：
+\begin{enumerate}
+\item 职责分离：前端专注UI交互，后端专注业务逻辑，职责清晰
+\item 独立部署：前后端可以独立开发、测试和部署
+\item 技术选型灵活：前端可以使用最新的Vue 3生态，后端可以使用Spring Boot
+\item 团队协作：前后端可以并行开发，提高效率
+\item 性能优化：前端资源可以独立缓存和CDN加速
+\end{enumerate}
+
+\textbf{问题2：项目的技术选型依据是什么？为什么选择Vue3 + Spring Boot？}
+
+答：
+\begin{itemize}
+\item Vue 3：Composition API提供更好的逻辑复用，Vite提供极快的开发体验，Element Plus组件库成熟稳定
+\item Spring Boot：生态完善，自动配置简化开发，Spring Data JPA提供便捷的ORM能力
+\item Tiptap：基于ProseMirror的富文本编辑器，可扩展性强，支持自定义节点
+\item Apache POI：成熟的Office文档处理库，文档格式兼容性好
+\end{itemize}
+
+\textbf{问题3：项目如何保证安全性？}
+
+答：安全措施包括：
+\begin{enumerate}
+\item 密码加密：使用BCrypt加密存储，不明文存储
+\item JWT认证：无状态Token认证，支持过期和刷新
+\item 接口鉴权：服务端验证用户角色和数据归属
+\item 文件安全：上传文件类型和大小限制，存储键随机化
+\item 错误信息：登录错误不暴露账号是否存在
+\end{enumerate}
+
+\subsection{架构设计类问题}
+
+\textbf{问题4：模板版本化是如何实现的？如何保证已有论文不受模板更新影响？}
+
+答：
+\begin{enumerate}
+\item 模板版本表：每条模板有多个版本记录(template\_id, version\_no)
+\item 论文绑定具体版本：论文创建时保存template\_version\_id，而非仅绑定模板
+\item 不可变性：模板版本一旦发布不可修改
+\item 导出时读取冻结版本：导出使用论文绑定的版本，确保格式一致
+\end{enumerate}
+
+\textbf{问题5：论文快照的作用是什么？为什么需要快照机制？}
+
+答：
+\begin{enumerate}
+\item 不可变性：快照一旦创建不可修改，保证批阅内容的真实性
+\item 版本追踪：记录每次提交的完整状态，支持历史回溯
+\item 批阅隔离：教师批阅基于快照，不受学生后续编辑影响
+\item 争议解决：出现争议时可还原历史版本
+\end{enumerate}
+
+\textbf{问题6：如何处理并发编辑冲突？}
+
+答：
+\begin{enumerate}
+\item 乐观锁：使用lock\_version字段，版本冲突返回409
+\item 行级写锁：提交和批阅时获取SELECT FOR UPDATE
+\item 快照版本唯一约束：数据库层面防止重复提交
+\item 前端提示：409时提示用户刷新后重试
+\end{enumerate}
+
+\subsection{功能实现类问题}
+
+\textbf{问题7：富文本编辑器是如何实现的？支持哪些功能？}
+
+答：基于Tiptap编辑器实现：
+\begin{itemize}
+\item 段落、三级标题
+\item 粗体、斜体、下划线
+\item 对齐方式、首行缩进
+\item 行内图片
+\item 网格表、三线表
+\item 参考文献引用节点
+\item 双向转换：Tiptap JSON $\leftrightarrow$ XHTML
+\end{itemize}
+
+\textbf{问题8：DOCX和PDF导出是如何实现的？如何保证格式一致性？}
+
+答：
+\begin{itemize}
+\item DOCX：使用Apache POI，预先设计模板文件，通过模板占位符替换生成文档
+\item PDF：先将论文内容渲染为XHTML，再使用OpenHTMLToPDF转换为PDF
+\item 格式一致性：导出时读取论文绑定的模板版本，确保格式统一
+\end{itemize}
+
+\textbf{问题9：精确批注是如何实现的？如何保证批注位置的准确性？}
+
+答：
+\begin{enumerate}
+\item 快照绑定：批注基于不可变快照创建
+\item 选区校验：服务端验证rangeStart/rangeEnd/selectedText与快照一致
+\item 锚点生成：服务端生成anchorJson，记录精确位置
+\item 历史兼容：早期章节级批注继续兼容
+\end{enumerate}
+
+\subsection{数据库类问题}
+
+\textbf{问题10：数据库设计遵循了什么原则？}
+
+答：
+\begin{enumerate}
+\item 外键约束：关键关联使用外键，保持参照完整性
+\item 级联策略：论文删除级联章节、资源、文献、快照
+\item 软删除：重要数据使用状态字段标记，非物理删除
+\item JSON字段：结构化扩展数据使用JSON类型
+\item 枚举统一：数据库和Java使用统一的小写枚举值
+\end{enumerate}
+
+\textbf{问题11：如何保证数据一致性？}
+
+答：
+\begin{enumerate}
+\item 事务控制：关键业务使用@Transactional
+\item 约束检查：唯一约束、外键约束、乐观锁
+\item 状态校验：论文状态必须符合允许的状态流转
+\item 版本控制：模板版本、快照版本唯一约束
+\end{enumerate}
+
+\subsection{部署运维类问题}
+
+\textbf{问题12：项目如何进行部署？需要哪些配置？}
+
+答：
+\begin{enumerate}
+\item 后端配置：数据库连接、JWT密钥、文件存储目录、字体配置
+\item 前端构建：Vite生产构建，Nginx静态资源服务
+\item CI/CD：GitHub Actions流水线配置
+\item 环境变量：MYSQL\_URL、JWT\_SECRET、PAPER\_STORAGE\_DIR等
+\end{enumerate}
+
+\textbf{问题13：如何保证系统可靠性？}
+
+答：
+\begin{enumerate}
+\item 自动保存：编辑内容自动保存，失败不丢失
+\item 导出重试：导出失败可重新生成
+\item 备份恢复：关键数据定期备份
+\item 异常处理：统一全局异常处理，友好错误提示
+\item 日志审计：记录关键操作日志
+\end{enumerate}
+
+\subsection{项目协作类问题}
+
+\textbf{问题14：六人团队如何协作开发？}
+
+答：
+\begin{enumerate}
+\item 分支策略：从master创建feature/<成员号>-<模块>分支
+\item 代码规范：遵循统一编码规范
+\item 数据库变更：只能新增迁移脚本，禁止修改已发布迁移
+\item 测试驱动：新功能先写失败测试，再写实现
+\item 代码审查：合并前需通过测试和审查
+\item 文档更新：接口变更需同步更新文档
+\end{enumerate}
+
+\textbf{问题15：项目如何进行测试？}
+
+答：
+\begin{enumerate}
+\item 后端测试：JUnit单元测试、集成测试
+\item 前端测试：Vitest单元测试
+\item E2E测试：Smoke测试验证关键流程
+\item 自动化：CI/CD流水线自动执行测试
+\end{enumerate}
+
+\section{总结}
+
+本项目成功实现了一个功能完整的在线论文文档自动生成系统，涵盖论文创作、模板管理、在线批阅、版本控制、文档导出等核心功能。系统采用前后端分离架构，技术选型合理，数据库设计规范，安全性考虑充分。
+
+系统的核心创新点包括：
+\begin{enumerate}
+\item 模板版本化管理：保证已有论文格式不受模板更新影响
+\item 论文快照机制：实现不可变提交记录，支持历史追溯
+\item 精确批注系统：基于快照的准确批注定位
+\item 完整的权限控制：角色+数据归属双重校验
+\end{enumerate}
+
+项目在团队协作、代码质量、文档规范等方面也积累了宝贵经验，为后续维护和扩展奠定了良好基础。
+
+\newpage
+
+\section{附录：接口总览}
+
+系统提供完整的RESTful API，主要接口路径如下：
+
+\begin{center}
+\zihao{5}
+\begin{tabular}{|p{0.15\linewidth}|p{0.7\linewidth}|}
+\hline
+\textbf{模块} & \textbf{接口路径} \\
+\hline
+认证 & /api/v1/auth/* \\
+\hline
+学院 & /api/v1/colleges/* \\
+\hline
+用户 & /api/v1/users/* \\
+\hline
+模板 & /api/v1/templates/* \\
+\hline
+论文 & /api/v1/papers/* \\
+\hline
+资源 & /api/v1/resources/* \\
+\hline
+批阅 & /api/v1/reviews/* \\
+\hline
+\end{tabular}
+\end{center}
+
+\end{document}

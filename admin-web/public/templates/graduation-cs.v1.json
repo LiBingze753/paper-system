@@ -1,0 +1,50 @@
+{
+  "name": "计算机学院毕业论文模板",
+  "collegeCode": "CS",
+  "paperType": "graduation",
+  "version": "1.0.0",
+  "structure": [
+    { "key": "cover", "title": "封面", "required": true, "editable": false, "maxLevel": 1 },
+    { "key": "originality", "title": "原创性声明", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "abstract_zh", "title": "中文摘要", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "keywords_zh", "title": "中文关键词", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "abstract_en", "title": "英文摘要", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "keywords_en", "title": "英文关键词", "required": true, "editable": true, "maxLevel": 1 },
+    {
+      "key": "body",
+      "title": "正文",
+      "required": true,
+      "editable": true,
+      "maxLevel": 3,
+      "children": [
+        { "key": "ch1", "title": "第1章 绪论", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "ch2", "title": "第2章 相关技术", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "ch3", "title": "第3章 系统设计", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "ch4", "title": "第4章 系统实现", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "ch5", "title": "第5章 总结与展望", "required": true, "editable": true, "maxLevel": 3 }
+      ]
+    },
+    { "key": "references", "title": "参考文献", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "appendix", "title": "附录", "required": false, "editable": true, "maxLevel": 2 },
+    { "key": "ack", "title": "致谢", "required": true, "editable": true, "maxLevel": 1 }
+  ],
+  "format": {
+    "fontFamily": "宋体",
+    "fontSize": "小四",
+    "lineHeight": 1.5,
+    "firstLineIndent": "2em",
+    "margin": {
+      "top": "2.54cm",
+      "bottom": "2.54cm",
+      "left": "3.17cm",
+      "right": "3.17cm"
+    },
+    "header": "计算机学院本科生毕业论文",
+    "footer": "页码居中",
+    "heading": {
+      "h1": { "fontFamily": "黑体", "fontSize": "三号", "align": "center", "bold": true },
+      "h2": { "fontFamily": "黑体", "fontSize": "四号", "bold": true },
+      "h3": { "fontFamily": "黑体", "fontSize": "小四", "bold": true }
+    }
+  }
+}

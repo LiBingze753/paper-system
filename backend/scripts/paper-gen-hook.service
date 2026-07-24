@@ -1,0 +1,15 @@
+[Unit]
+Description=Paper Gen Gitee deploy webhook
+After=network.target
+
+[Service]
+Type=simple
+User=admin
+WorkingDirectory=/opt/paper-gen
+EnvironmentFile=/opt/paper-gen/deploy-hook.env
+ExecStart=/usr/bin/python3 /opt/paper-gen/summer-practical-training/backend/scripts/webhook_deploy.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,56 @@
+version: '1.0'
+name: paper-system-pr-validation
+displayName: 论文系统PR验证
+triggers:
+  trigger: auto
+  pr:
+    branches:
+      precise:
+        - master
+stages:
+  - stage:
+    name: verify
+    displayName: 测试与构建
+    strategy: naturally
+    trigger: auto
+    executor: []
+    steps:
+      - step: build@maven
+        name: backend_tests
+        displayName: 后端测试
+        jdkVersion: '17'
+        mavenVersion: 3.6.3
+        commands:
+          - cd backend
+          - ./mvnw -B test
+        caches:
+          - ~/.m2
+        notify: []
+        strategy:
+          retry: '0'
+      - step: build@nodejs
+        name: frontend_test_and_build
+        displayName: 前端生产构建
+        # Gitee内置版本用于启动任务；Vite 6实际使用下方校验过的Node 20兼容包。
+        nodeVersion: 15.12.0
+        commands:
+          - cd admin-web && wget -q https://unofficial-builds.nodejs.org/download/release/v20.10.0/node-v20.10.0-linux-x64-glibc-217.tar.xz
+          - cd admin-web && echo 'dcfc5dfcdea4d0883bb35a4f2e09bc4745b6e689d88f4ad09d9ccc252024049b  node-v20.10.0-linux-x64-glibc-217.tar.xz' | sha256sum -c -
+          - cd admin-web && tar -xJf node-v20.10.0-linux-x64-glibc-217.tar.xz
+          - cd admin-web && PATH="$PWD/node-v20.10.0-linux-x64-glibc-217/bin:$PATH" node --version && npm ci && npm test -- --run && npm run build
+        caches:
+          - ~/.npm
+        notify: []
+        strategy:
+          retry: '0'
+      - step: build@shell
+        name: source_contract_smoke
+        displayName: 预览导出与结构化契约检查
+        commands:
+          - test -f backend/src/main/java/com/papergen/controller/PdfExportController.java
+          - grep -q contentJson backend/src/main/java/com/papergen/dto/ChapterUpdateRequest.java
+          - grep -q selectedText backend/src/main/java/com/papergen/dto/AnnotationCreateRequest.java
+          - grep -q anchor_json backend/src/main/resources/db/migration/V4__rich_document_and_annotations.sql
+        notify: []
+        strategy:
+          retry: '0'

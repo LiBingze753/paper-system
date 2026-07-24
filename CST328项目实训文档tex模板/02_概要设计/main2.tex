@@ -1,0 +1,295 @@
+% 调用上级目录公共模板（结构对齐实训概要设计模板）
+\documentclass{../template/softeng}
+
+\begin{document}
+
+% 封面：文档名、项目名、版本
+\doccover{概要设计说明书（角色2：账户权限与模板）}
+{在线论文文档自动生成系统}
+{V1.0}
+
+% 目录
+\tableofcontents
+\newpage
+
+% 修订记录
+\begin{revrecord}
+V1.0 & 2026-07-14 & 角色2 & 项目组 & 按实训概要模板结构完成账户权限、学院管理、模板管理概要设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+\subsection{编写目的}
+本文档为在线论文文档自动生成系统概要设计说明书的角色2分册，基于《需求分析说明书》完成账户与权限、学院管理、模板管理相关顶层设计。文档用于明确本职责范围内的模块划分、业务处理流程、内外接口规范、数据库数据结构、运行控制方案、异常处理、安全及维护设计，为后续详细设计、编码开发、单元测试提供设计依据。
+
+本文档阅读对象包含项目负责人、系统架构设计师、前后端开发工程师、测试工程师，以及负责论文编辑、导出、批阅等协作模块的其他角色成员。
+
+\subsection{项目背景}
+本系统为高校软件工程实训开发项目，开发主体为校内实训开发小组，服务于高校师生。系统建设目标是提供Web端在线论文编辑与标准化文档生成能力：管理员统一维护学院与论文模板，学生基于模板完成结构化写作并导出DOCX/PDF，教师对课程论文进行在线批阅。
+
+本分册聚焦权限体系与模板分发基础能力。系统独立部署，无第三方教务系统对接，依靠Web服务、关系型数据库与文件存储实现模板管理与鉴权闭环，为后续写作、导出、批阅模块提供统一身份与模板版本支撑。
+
+\subsection{定义}
+\begin{itemize}
+    \item JWT：JSON Web Token，用于前后端分离场景下的无状态登录鉴权凭证；
+    \item 角色 Role：系统用户类型，本期包含管理员（admin）、学生（student）、教师（teacher）；
+    \item 学院 College：组织维度基础数据，用于模板分类与学生选模板范围控制；
+    \item 论文模板 Template：绑定学院与论文类型的格式规范集合，含结构与排版规则；
+    \item 模板版本 Template Version：某次发布的不可变模板快照，含 structure JSON 与 format JSON；
+    \item structure JSON：描述论文章节树、必需章节与可编辑约束的结构化配置；
+    \item format JSON：描述字体、行距、页边距、页眉页脚、标题样式等排版规则配置；
+    \item 数据归属：接口访问时除角色校验外，还需校验当前用户是否有权访问目标数据；
+    \item RESTful API：前后端交互标准接口规范，本系统统一前缀为 \texttt{/api/v1}。
+\end{itemize}
+
+\subsection{参考资料}
+\begin{enumerate}
+    \item GB/T 9386-2008 计算机软件概要设计说明书规范；
+    \item 《在线论文文档自动生成系统 需求分析说明书》V1.0；
+    \item 2026软件工程实训项目任务书及论文生成系统需求说明；
+    \item Web前后端分离开发设计规范；
+    \item MySQL数据库设计开发规范；
+    \item 组内已确认技术决策：Vue 3、Spring Boot、MySQL、JWT、模板 JSON 版本化。
+\end{enumerate}
+
+\section{任务概述}
+\subsection{目标}
+在系统总体前后端分离架构下，完成本分册三类能力建设：
+\begin{enumerate}
+    \item 账户与权限：实现登录退出、JWT签发校验、角色隔离与数据归属控制；
+    \item 学院管理：实现学院新增、编辑、删除、启停，为模板绑定提供组织维度；
+    \item 模板管理：实现多类型论文模板的结构/格式配置、预览、发布、启停与版本管理，保证新建论文套用启用模板当前版本，已建论文钉死创建时版本。
+\end{enumerate}
+上述能力需支撑管理员模板分发、学生正确选型建文，并满足需求分析中 M01--M03、FR-001--FR-003、FR-010--FR-013 及 BR-01、BR-02、BR-04、BR-05。
+
+\subsection{运行环境}
+\begin{itemize}
+    \item 服务端操作系统：Linux CentOS 7+ / Windows Server 2019 / 本地 Windows 开发机；
+    \item Web服务：Nginx（静态前端）或 Vite 开发服务器；应用容器运行 Spring Boot；
+    \item 数据库：MySQL 8.0；
+    \item 客户端环境：Chrome、Edge、Firefox 主流现代浏览器；
+    \item 运行形态（本期）：本机部署前端静态资源 + 后端服务 + MySQL；文件存储使用服务器本地目录（头像无、模板预览资源可扩展）。
+\end{itemize}
+
+\subsection{需求概述}
+本分册业务域划分如下：
+\begin{enumerate}
+    \item 统一登录鉴权：三类角色共用登录入口，服务端签发 JWT；受保护接口必须校验令牌、角色与数据归属；
+    \item 管理员学院维护：维护学院名称、编码、启停；停用学院不可用于新建论文；存在关联模板时禁止删除；
+    \item 管理员模板管理：按学院与论文类型（毕业论文/课程论文/项目设计论文）创建模板；配置 structure 与 format；预览；发布不可变版本；启停模板；
+    \item 学生/教师只读选模：学生新建论文时仅可选择所属学院下启用模板；教师可只读查看相关模板信息（若业务需要）；均不可修改模板内容。
+\end{enumerate}
+
+\subsection{条件与限制}
+\begin{enumerate}
+    \item 必须采用 JWT 鉴权，密码不得明文存储；错误提示不得暴露账号是否存在的敏感细节；
+    \item 管理员不得直接修改学生论文正文（由论文模块配合落实，本分册负责身份与角色判定基础）；
+    \item 模板必须绑定学院与论文类型；structure/format 以 JSON 存储，版本发布后不可覆盖；
+    \item 学生新建论文只能使用启用模板的当前版本；模板更新不得自动改写已创建论文的模板版本；
+    \item 本期不实现自动生成论文内容、查重、第三方教务对接；
+    \item 所有写操作接口必须携带身份凭证，并按角色严格区分访问权限。
+\end{enumerate}
+
+\section{总体设计}
+\subsection{处理流程}
+\begin{enumerate}
+    \item 用户打开系统，输入账号密码完成登录；后端校验后签发 JWT，前端保存并在后续请求头携带；
+    \item 管理员进入学院管理，完成学院新增/编辑/启停；系统校验编码唯一与删除约束；
+    \item 管理员创建论文模板，绑定学院与论文类型，编辑结构 JSON 与排版 JSON；
+    \item 管理员预览模板章节提纲与关键格式摘要，确认后发布版本并启用；
+    \item 学生登录后拉取本学院启用模板列表，选择模板创建论文（创建动作属于角色3，本分册提供模板版本查询接口）；
+    \item 模板发生更新时系统生成新版本号，历史版本只读保留；已建论文继续引用原 template\_version；
+    \item 所有登录失败、越权访问、模板发布与启停操作写入审计日志（或预留日志点）。
+\end{enumerate}
+
+\subsection{总体结构和模块外部设计}
+在系统分层架构中，本分册主要落在应用服务层的基础支撑模块，对外服务于前端管理端/学生端，对下访问 MySQL。模块外部边界如下：
+\begin{enumerate}
+    \item 账户与权限模块（SD-01）：登录登录态、JWT 过滤器、角色与归属校验入口；
+    \item 学院管理模块（SD-02）：学院基础数据维护，被模板模块依赖；
+    \item 模板管理模块（SD-03）：模板与模板版本维护，向论文创建模块（角色3）与导出模块（角色4）提供只读版本数据。
+\end{enumerate}
+与外部模块关系：论文模块创建论文时调用模板版本查询；导出模块读取论文绑定的模板版本 JSON；批阅模块不直接写模板，仅复用鉴权能力。
+
+\subsection{功能分配}
+\begin{itemize}
+    \item 账户与权限模块：承担登录校验、令牌签发与解析、接口鉴权、角色判定；
+    \item 学院管理模块：承担学院 CRUD、启停、删除保护；
+    \item 模板管理模块：承担模板 CRUD、结构/格式配置、预览、版本发布、启停、历史版本查询；
+    \item 审计/日志（可并入公共能力）：记录登录异常、权限拒绝、模板发布与启停事件。
+\end{itemize}
+
+\section{接口设计}
+\subsection{外部接口}
+\begin{enumerate}
+    \item 用户界面接口：Web 前端页面，包括登录页、学院管理页、模板列表/编辑/预览页，通过浏览器与人交互；
+    \item 软件外部接口：MySQL 数据库连接接口；操作系统本地文件接口（若模板预览资源或后续附件落盘）；
+    \item 硬件接口：无专用外设接口，仅调用服务器 CPU、内存、磁盘基础资源。
+\end{enumerate}
+
+\subsection{内部接口}
+各模块通过内部 RESTful 接口与服务调用完成协作：
+\begin{enumerate}
+    \item 前端 $\leftrightarrow$ 应用服务层：HTTPS REST API，请求头携带 \texttt{Authorization: Bearer <token>}；
+    \item 统一响应格式：\texttt{\{code, message, data\}}，业务错误使用非 0 code；
+    \item 账户模块 $\rightarrow$ 学院/模板模块：通过鉴权过滤器注入当前用户上下文（userId、role、collegeId）；
+    \item 模板模块 $\rightarrow$ 论文/导出模块：提供按模板 ID、版本号查询 structure/format 的只读接口；
+    \item 各业务模块 $\leftrightarrow$ 数据持久层：MyBatis/JPA 访问 MySQL。
+\end{enumerate}
+
+\paragraph{本分册主要 API 清单}
+\begin{center}
+\begin{tabular}{|p{0.1\linewidth}|p{0.38\linewidth}|p{0.4\linewidth}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\
+\hline
+POST & /api/v1/auth/login & 登录，返回 token 与用户信息 \\
+\hline
+POST & /api/v1/auth/logout & 退出登录 \\
+\hline
+GET & /api/v1/auth/me & 当前用户信息 \\
+\hline
+GET & /api/v1/colleges & 学院列表 \\
+\hline
+POST & /api/v1/colleges & 新增学院（管理员） \\
+\hline
+PUT & /api/v1/colleges/\{id\} & 更新学院（管理员） \\
+\hline
+DELETE & /api/v1/colleges/\{id\} & 删除学院（无模板关联时可删） \\
+\hline
+GET & /api/v1/templates & 模板列表（学生仅启用+本学院） \\
+\hline
+GET & /api/v1/templates/\{id\} & 模板详情（含当前版本） \\
+\hline
+POST & /api/v1/templates & 创建模板（管理员） \\
+\hline
+PUT & /api/v1/templates/\{id\} & 发布新版本（管理员） \\
+\hline
+PATCH & /api/v1/templates/\{id\}/status & 启停模板（管理员） \\
+\hline
+GET & /api/v1/templates/\{id\}/versions/\{ver\} & 历史版本详情 \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{数据结构设计}
+\subsection{逻辑结构设计}
+本分册涉及逻辑实体：用户、学院、论文模板、模板版本。实体关系：
+\begin{itemize}
+    \item 学院一对多用户（学生所属学院）、一对多论文模板；
+    \item 论文模板一对多模板版本；
+    \item 用户通过角色区分管理员/学生/教师；学生创建论文时引用某一模板版本（论文实体由角色3维护，本分册保证版本可被稳定读取）。
+\end{itemize}
+
+\subsection{物理结构设计}
+采用 MySQL 关系表存储，表含自增主键、创建时间、更新时间等通用字段；模板结构与排版以 JSON 字段存入模板版本表，避免频繁改表。标识符采用自增 Long；时间字段采用 ISO8601/库内 datetime 统一约定。
+
+主要表结构概要：
+\begin{center}
+\begin{tabular}{|p{0.24\linewidth}|p{0.66\linewidth}|}
+\hline
+\textbf{表名} & \textbf{主要字段} \\
+\hline
+sys\_user & id, username, password\_hash, name, role, college\_id, status, created\_at, updated\_at \\
+\hline
+college & id, name, code, status, created\_at, updated\_at \\
+\hline
+paper\_template & id, name, college\_id, paper\_type, status, current\_version, created\_at, updated\_at \\
+\hline
+template\_version & id, template\_id, version\_no, structure\_json, format\_json, published\_at, published\_by \\
+\hline
+\end{tabular}
+\end{center}
+
+完整性约束：username 唯一；college.code 唯一；（template\_id, version\_no）唯一；paper\_template.college\_id 引用 college；template\_version.template\_id 引用 paper\_template；role/status/paper\_type 取值受限。
+
+\subsection{数据结构与程序的关系}
+\begin{itemize}
+    \item 用户表：由账户与权限模块读写（注册若本期不做则仅维护与登录校验）；
+    \item 学院表：由学院管理模块读写；模板模块读取学院有效性；
+    \item 论文模板表、模板版本表：由模板管理模块读写；论文创建与导出模块只读模板版本；
+    \item JWT 本身不入库（若后续引入令牌黑名单可增加失效表，本期不做强制要求）。
+\end{itemize}
+
+\section{运行设计}
+\subsection{运行模块的组合}
+\begin{enumerate}
+    \item 管理员维护模板流程：账户权限模块 + 学院管理模块 + 模板管理模块；
+    \item 学生登录选模流程：账户权限模块 + 模板管理模块（只读列表/详情）；
+    \item 其他业务模块调用鉴权：账户权限模块（过滤器）+ 各业务模块；
+    \item 论文创建读取模板版本：模板管理模块（只读）+ 论文模块（角色3）。
+\end{enumerate}
+
+\subsection{运行控制}
+\begin{enumerate}
+    \item 用户访问受保护页面/接口时，先由账户权限模块校验 JWT，失败返回 401 并引导登录；
+    \item 管理员写学院/模板接口必须 role=admin，否则返回 403；
+    \item 学生查询模板列表时强制过滤 college\_id 与 status=enabled；
+    \item 模板发布使用事务：写入新 template\_version 并更新 paper\_template.current\_version，失败回滚；
+    \item 删除学院前检查是否仍有模板关联，存在则拒绝；
+    \item 高危操作（删除学院、停用模板）前端二次确认，后端再次校验业务条件。
+\end{enumerate}
+
+\subsection{运行时间}
+\begin{itemize}
+    \item 登录与普通查询接口响应：宜 $\leq$ 1.5s（正常网络与负载）；
+    \item 学院/模板列表加载：宜 $\leq$ 2s；
+    \item 模板保存并发布新版本：宜 $\leq$ 2s（JSON 体积可控前提下）；
+    \item 模板预览数据组装：宜 $\leq$ 2s。
+\end{itemize}
+
+\section{出错处理设计}
+\subsection{出错输出信息}
+\begin{enumerate}
+    \item 用户侧：账号或密码错误、登录过期、权限不足、学院编码重复、学院下仍有模板无法删除、模板 JSON 格式非法、模板不存在或已停用；
+    \item 管理端：保存冲突、版本发布失败、必填字段缺失、学院已停用无法绑定新模板；
+    \item 系统日志：数据库连接失败、JWT 校验异常、越权访问拦截记录、模板发布失败堆栈。
+\end{enumerate}
+
+\subsection{出错处理对策}
+\begin{enumerate}
+    \item 登录失败：统一模糊提示，避免枚举有效账号；连续失败可预留限流；
+    \item 令牌过期/非法：返回 401，前端清理本地凭证并跳转登录；
+    \item 越权访问：返回 403，记录审计日志；
+    \item JSON 校验失败：返回 422 及字段错误说明，不写库；
+    \item 数据库异常：事务回滚，返回统一服务器错误提示，细节仅写日志；
+    \item 删除/停用保护：业务校验失败时明确返回原因，禁止部分成功。
+\end{enumerate}
+
+\section{安全保密设计}
+\begin{enumerate}
+    \item 身份安全：JWT 登录鉴权，密码哈希存储，接口按角色隔离；
+    \item 数据归属：学生仅能访问本学院启用模板列表（及本人论文相关数据由其他模块延续本原则）；管理员不开放改正文权限；
+    \item 接口安全：参数校验与过滤，防御 SQL 注入；前端展示注意 XSS 转义（模板预览文本）；
+    \item 模板资产保密：未授权用户不可拉取非权限范围模板详情；历史版本查询需登录且按角色授权；
+    \item 操作审计：登录异常、权限拒绝、模板发布、启停、学院删除等关键事件记录操作者与时间。
+\end{enumerate}
+
+\section{维护设计}
+\begin{enumerate}
+    \item 日志维护：收集访问日志、鉴权失败日志、模板变更日志，支持按时间与用户检索；
+    \item 模块化设计：账户、学院、模板低耦合，可单独迭代；JSON 规则变更以发新版本方式演进，降低对存量论文影响；
+    \item 数据备份：定期备份 MySQL 中用户、学院、模板及模板版本核心表；
+    \item 配置外置：数据源、JWT 密钥与过期时间、文件目录等参数外置配置，避免改代码发版；
+    \item 版本兼容：模板版本号语义化（如 1.0.0 递增），便于排查学生论文所绑版本。
+\end{enumerate}
+
+% 架构示意（图片可后续替换）
+\begin{figure}[htbp]
+    \centering
+    % \includegraphics[width=0.7\textwidth]{paper_auth_template_arch.png}
+    \caption{角色2相关模块在系统中的位置示意（账户权限 / 学院 / 模板）}
+\end{figure}
+
+% 模板版本结构示例
+\begin{lstlisting}[language=Java]
+public class TemplateVersionDTO {
+    public String versionNo;        // 版本号，如 1.0.0
+    public String paperType;      // graduation / course / project
+    public Object structureJson;  // 章节树
+    public Object formatJson;     // 排版规则
+    public String publishedAt;    // ISO8601 发布时间
+}
+\end{lstlisting}
+
+\end{document}

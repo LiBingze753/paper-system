@@ -1,0 +1,402 @@
+% 调用上级目录公共模板（角色2分册：账户权限、用户、学院、模板）
+\documentclass{../template/softeng}
+
+\begin{document}
+
+% 封面：文档名、项目名、版本
+\doccover{详细设计说明书（角色2：账户权限与模板）}
+{在线论文文档自动生成系统}
+{V1.0}
+
+% 目录
+\tableofcontents
+\newpage
+
+% 修订记录
+\begin{revrecord}
+V1.0 & 2026-07-15 & 角色2 & 项目组 & 按详细设计模板完成账户权限、用户管理、学院管理、模板管理详细设计 \\
+\hline
+\end{revrecord}
+
+% ==================== 正文 ====================
+\section{引言}
+
+\subsection{编写目的}
+本文档为在线论文文档自动生成系统详细设计说明书的角色2分册。在《概要设计说明书（角色2分册）》基础上，细化账户与权限、用户管理、学院管理、模板管理模块的处理流程、接口参数、数据结构、关键算法、界面逻辑、异常与安全设计，作为编码实现与单元测试的直接依据。
+
+阅读对象包括本模块开发与测试人员、接口对接方（角色3论文/角色4导出）及指导老师。
+
+\subsection{项目背景}
+系统采用 Vue 3 + Spring Boot + MySQL + JWT 前后端分离架构。角色2负责 M01—M03 基础能力：统一登录鉴权、用户账号维护、学院组织数据与论文模板版本化管理，为其他模块提供身份凭证与模板版本数据。
+
+本期已落地实现目录（相对仓库根）：
+\begin{itemize}
+    \item 后端：\texttt{backend/}（Spring Boot 3，接口前缀 \texttt{/api/v1}）
+    \item 管理端：\texttt{admin-web/}（Vue 3 + Element Plus，Hash 路由）
+\end{itemize}
+
+\subsection{定义}
+\begin{itemize}
+    \item JWT：无状态登录凭证，请求头格式 \texttt{Authorization: Bearer <token>}；
+    \item Role：\texttt{admin}/\texttt{student}/\texttt{teacher}，存于 \texttt{sys\_user.role}；
+    \item EnableStatus：\texttt{enabled}/\texttt{disabled}；
+    \item PaperType：\texttt{graduation}/\texttt{course}/\texttt{project}；
+    \item structure JSON：章节树与必填约束；
+    \item format JSON：字体、行距、页边距等排版规则；
+    \item 统一响应：\texttt{\{"code":0|业务码,"message":"...","data":...\}}。
+\end{itemize}
+
+\subsection{参考资料}
+\begin{enumerate}
+    \item 《在线论文文档自动生成系统 需求分析说明书》V1.0（M01—M03，FR-001～013）；
+    \item 《概要设计说明书（角色2分册）》V1.0；
+    \item 组内 \texttt{docs/database\_readme.md}、\texttt{docs/development-contract.md}、Flyway \texttt{V1\_\_baseline\_schema.sql}；
+    \item Spring Security、JJWT、Element Plus 开发文档。
+\end{enumerate}
+
+\section{任务概述}
+
+\subsection{需求概述}
+角色2详细范围对应：
+\begin{enumerate}
+    \item 账户与权限：登录、登出、当前用户查询；JWT 过滤器与方法级角色控制；
+    \item 用户管理：管理员维护账号（增删改、启停、重置密码、条件查询）；
+    \item 学院管理：学院 CRUD、启停；有模板时禁止删除；
+    \item 模板管理：创建/发布新版本、启停、列表详情、历史版本查询；学生仅见本学院启用模板。
+\end{enumerate}
+
+\subsection{运行环境}
+\begin{itemize}
+    \item 开发：JDK 17、Maven 3.9+、Node.js 18+/20+、MySQL 8；
+    \item 服务端：Linux（阿里云轻量等），Nginx 反代 \texttt{/api} 至后端 8080，静态托管 \texttt{admin-web} 构建产物；
+    \item 配置：生产通过环境变量 \texttt{MYSQL\_*}、\texttt{JWT\_SECRET}、\texttt{DEMO\_DATA\_ENABLED} 注入，禁止将明文密码写入仓库。
+\end{itemize}
+
+\subsection{条件与限制}
+\begin{enumerate}
+    \item 密码使用 BCrypt 哈希存储，禁止明文；
+    \item 登录失败统一提示“账号或密码错误”；
+    \item 学生/教师必须绑定学院，管理员可不绑定；
+    \item 模板版本发布后 \texttt{structure\_json}/\texttt{format\_json} 不可原地修改，只能增发新版本；
+    \item 本分册不实现论文正文编辑、导出、批阅等业务（归属其他角色）。
+\end{enumerate}
+
+\section{模块详细设计}
+
+\subsection{账户与权限模块设计}
+
+\subsubsection{模块概述}
+负责统一登录、令牌签发与校验、当前用户信息返回以及受保护接口的鉴权入口。核心类：
+\texttt{AuthController}、\texttt{AuthService}、\texttt{JwtService}、\texttt{JwtAuthFilter}、\texttt{SecurityConfig}。
+
+\subsubsection{模块输入输出接口}
+\begin{itemize}
+    \item 输入：登录账号密码 JSON；后续请求携带 Bearer Token；
+    \item 输出：登录成功返回 \texttt{token} 与 \texttt{user}；\texttt{/auth/me} 返回当前用户视图；失败返回业务码与中文消息。
+\end{itemize}
+
+\subsubsection{模块处理逻辑流程}
+\begin{enumerate}
+    \item 客户端 \texttt{POST /api/v1/auth/login}；
+    \item 按用户名查 \texttt{sys\_user}，校验状态为 enabled，BCrypt 核对密码；
+    \item \texttt{JwtService} 生成含 \texttt{sub/userId}、\texttt{username}、\texttt{role}、过期时间的 JWT；
+    \item 前端将 token 存本地，之后请求附带 Authorization；
+    \item \texttt{JwtAuthFilter} 解析 token，构造 \texttt{LoginUser} 写入 SecurityContext；
+    \item 带 \texttt{@PreAuthorize} 的写接口再校验角色。
+\end{enumerate}
+
+\subsubsection{模块内部数据结构}
+\begin{itemize}
+    \item \texttt{LoginRequest}：username、password；
+    \item \texttt{LoginResponse}：token、user（UserView）；
+    \item \texttt{LoginUser}：id、username、role、collegeId；
+    \item \texttt{UserView}：id、username、name、role、collegeId、status。
+\end{itemize}
+
+\subsubsection{模块算法设计}
+JWT 采用 HMAC-SHA 对称签名；密钥来自配置项 \texttt{app.jwt.secret}（环境变量 \texttt{JWT\_SECRET}）。口令匹配算法为 BCrypt。
+
+\subsubsection{模块异常处理逻辑}
+\begin{itemize}
+    \item 账号不存在或密码错误：401“账号或密码错误”；
+    \item 账号停用：403“账号已停用”；
+    \item 未带 token 或 token 无效过期：401“未登录或登录已过期”；
+    \item 角色不足：403“权限不足”。
+\end{itemize}
+
+\subsection{用户管理模块设计}
+
+\subsubsection{模块概述}
+管理员维护系统账号。核心类：\texttt{UserController}、\texttt{UserService}。
+
+\subsubsection{模块输入输出接口}
+全部接口前缀 \texttt{/api/v1/users}，需 admin。支持按 role、collegeId、status 过滤列表；支持创建、更新、启停、重置密码、删除。
+
+\subsubsection{模块处理逻辑流程}
+创建时校验用户名唯一；学生/教师强制 \texttt{collegeId} 非空且学院存在；禁止停用/删除当前登录账号；删除前检查是否仍被论文表引用。
+
+\subsubsection{模块内部数据结构}
+\texttt{UserCreateRequest}、\texttt{UserUpdateRequest}、\texttt{PasswordResetRequest}、\texttt{StatusRequest}、\texttt{UserView}。
+
+\subsubsection{模块算法设计}
+新建与重置密码均对明文做 BCrypt.encode 后写入 \texttt{password\_hash}。
+
+\subsubsection{模块异常处理逻辑}
+用户名重复 422；学院缺失 404/422；自删/自停用 422；有关联论文 422“该用户仍有关联论文，无法删除”。
+
+\subsection{学院管理模块设计}
+
+\subsubsection{模块概述}
+维护学院主数据。核心类：\texttt{CollegeController}、\texttt{CollegeService}。
+
+\subsubsection{模块输入输出接口}
+\texttt{/api/v1/colleges}：列表（可读）、创建/更新/删除（admin）。
+
+\subsubsection{模块处理逻辑流程}
+编码规范化为大写并保证唯一；删除前若 \texttt{tm\_template} 仍引用该学院则拒绝；绑定新模板时要求学院为 enabled。
+
+\subsubsection{模块内部数据结构}
+实体 \texttt{College} 字段：id、name、code、status、createdAt、updatedAt；请求体 \texttt{CollegeRequest}。
+
+\subsubsection{模块算法设计}
+无复杂算法，主要是唯一性校验与引用存在性校验。
+
+\subsubsection{模块异常处理逻辑}
+编码冲突 422；学院不存在 404；仍有模板 422“该学院下仍有模板，无法删除”。
+
+\subsection{模板管理模块设计}
+
+\subsubsection{模块概述}
+管理论文模板及其不可变版本。核心类：\texttt{TemplateController}、\texttt{TemplateService}。
+
+\subsubsection{模块输入输出接口}
+\texttt{/api/v1/templates}：列表、详情、创建、发布新版本（PUT）、启停（PATCH）、版本列表与指定版本查询。
+
+\subsubsection{模块处理逻辑流程}
+\begin{enumerate}
+    \item 创建模板时写入 \texttt{tm\_template} 并同时写入首个 \texttt{tm\_template\_version}，设置 \texttt{current\_version}；
+    \item 发布新版本时插入新版本行，更新模板的 \texttt{current\_version}，不覆盖旧版本 JSON；
+    \item 学生列表过滤：仅本学院且 enabled；管理员可见全部；
+    \item 启停只改模板 status，不影响历史版本内容。
+\end{enumerate}
+
+\subsubsection{模块内部数据结构}
+\begin{itemize}
+    \item \texttt{tm\_template}：name、collegeId、paperType、status、currentVersion；
+    \item \texttt{tm\_template\_version}：templateId、versionNo、structureJson、formatJson、publishedAt、publishedBy。
+\end{itemize}
+
+\subsubsection{模块算法设计}
+版本号可采用语义化自增字符串（如 1.0.0、1.0.1）；structure/format 以 JSON 字符串或 JsonNode 持久化，入库前做基础非空校验。
+
+\subsubsection{模块异常处理逻辑}
+学院停用不可绑新模板；模板不存在 404；非法 JSON/缺字段 400/422；非 admin 写操作 403。
+
+\section{接口详细设计}
+
+\subsection{外部接口详细设计}
+
+\subsubsection{用户交互接口}
+管理端 \texttt{admin-web} 通过浏览器访问；开发期直连 \texttt{http://<host>:8080/api/v1}；生产环境同源 \texttt{/api/v1}，由 Nginx 反代到后端。
+
+\subsubsection{第三方软件接口}
+本期无第三方教务/云存储对接；JWT 为自签对称密钥方案。
+
+\subsubsection{硬件接口}
+无专用硬件接口。
+
+\subsection{内部模块接口详细设计}
+
+\subsubsection{模块间请求参数定义}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|l|l|l|p{5.5cm}|}
+\hline
+方法 & 路径 & 角色 & 说明 \\
+\hline
+POST & /auth/login & 公开 & \texttt{\{"username","password"\}} \\
+POST & /auth/logout & 登录 & 前端清会话为主 \\
+GET & /auth/me & 登录 & 当前用户 \\
+GET & /users & admin & 可选 query：role/collegeId/status \\
+POST & /users & admin & 创建用户 \\
+PUT & /users/\{id\} & admin & 更新姓名/角色/学院/状态 \\
+PUT & /users/\{id\}/status & admin & 启停 \\
+PUT & /users/\{id\}/password & admin & 重置密码 \\
+DELETE & /users/\{id\} & admin & 删除 \\
+GET/POST/PUT/DELETE & /colleges & 读/admin写 & 学院维护 \\
+GET/POST/PUT/PATCH & /templates... & 读/admin写 & 模板与版本 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsubsection{返回数据结构定义}
+成功示例：
+\begin{lstlisting}[language=Java]
+{"code":0,"message":"success","data":{"token":"...","user":{"id":1,"username":"admin","role":"admin"}}}
+\end{lstlisting}
+失败示例：\texttt{\{"code":401,"message":"账号或密码错误","data":null\}}。
+
+\subsubsection{调用时序说明}
+登录后，前端路由守卫检查本地用户对象；进入需 admin 的页面（用户/学院/模板写操作）时，后端再次以 JWT 角色校验；学生进入模板列表仅返回本学院启用模板，供角色3创建论文时选型。
+
+\section{数据结构详细设计}
+
+\subsection{全局数据结构说明}
+统一主键 BIGINT 自增；时间戳 TIMESTAMP(6)；枚举存小写英文字符串；模板扩展字段用 MySQL JSON。
+
+\subsection{数据库表详细设计}
+
+\subsubsection{sys\_user 字段定义、约束、索引}
+\begin{itemize}
+    \item id BIGINT PK AI；
+    \item username VARCHAR(64) UNIQUE NOT NULL；
+    \item password\_hash VARCHAR(100) NOT NULL；
+    \item name VARCHAR(64) NOT NULL；
+    \item role VARCHAR(20) NOT NULL；
+    \item college\_id BIGINT NULL，FK → sys\_college(id) ON DELETE SET NULL；
+    \item status VARCHAR(20) NOT NULL DEFAULT 'enabled'；
+    \item created\_at / updated\_at TIMESTAMP(6)；
+    \item 索引：\texttt{idx\_sys\_user\_college(college\_id)}。
+\end{itemize}
+
+\subsubsection{sys\_college 字段定义、约束、索引}
+\begin{itemize}
+    \item id、name、code(UNIQUE)、status、created\_at、updated\_at。
+\end{itemize}
+
+\subsubsection{tm\_template / tm\_template\_version}
+\begin{itemize}
+    \item tm\_template：college\_id、paper\_type、status、current\_version；索引 (college\_id, paper\_type)；
+    \item tm\_template\_version：UNIQUE(template\_id, version\_no)；structure\_json、format\_json；published\_by → sys\_user。
+\end{itemize}
+
+\subsection{缓存/临时数据结构设计}
+本期不引入 Redis；前端使用 localStorage 存放 token 与用户快照，仅作会话缓存，服务端以 JWT 为准。
+
+\section{算法详细设计}
+
+\subsection{登录鉴权算法}
+\subsubsection{算法描述}
+校验账号可用性与口令哈希，签发并在过滤器侧校验 JWT。
+
+\subsubsection{输入输出参数}
+输入：username、password；输出：token、UserView 或业务错误。
+
+\subsubsection{算法步骤流程图}
+登录请求 → 查用户 → 状态检查 → BCrypt 匹配 → 签发 JWT → 返回；失败短路返回统一错误。
+
+\subsubsection{伪代码/代码实现}
+\begin{lstlisting}[language=Java]
+User u = repo.findByUsername(username)
+    .orElseThrow(() -> biz(401, "账号或密码错误"));
+if (u.status != enabled) throw biz(403, "账号已停用");
+if (!encoder.matches(rawPassword, u.passwordHash))
+    throw biz(401, "账号或密码错误");
+String token = jwt.create(u);
+return new LoginResponse(token, UserView.from(u));
+\end{lstlisting}
+
+\subsubsection{边界条件处理}
+空用户名/密码由 Bean Validation 拦截；超长字段截断拒绝；密钥未配置时应用启动失败（fail-fast）。
+
+\subsection{模板版本发布算法}
+\subsubsection{算法描述}
+在事务中插入新版本记录并更新模板 current\_version，保证历史版本只读。
+
+\subsubsection{输入输出参数}
+输入：templateId、structure、format（及名称等元数据）；输出：更新后的模板视图。
+
+\subsubsection{算法步骤}
+加锁/事务内读取模板 → 计算新 versionNo → insert version → update template.current\_version → 提交。
+
+\subsubsection{伪代码}
+\begin{lstlisting}[language=Java]
+@Transactional
+Template publish(id, req) {
+  Template t = require(id);
+  String next = nextVersion(t.currentVersion);
+  Version v = new Version(t.id, next, req.structure, req.format, now, loginUserId);
+  versionRepo.save(v);
+  t.currentVersion = next;
+  return templateRepo.save(t);
+}
+\end{lstlisting}
+
+\subsubsection{边界条件处理}
+并发发布依赖数据库唯一约束 (template\_id, version\_no) 兜底；JSON 为空直接 422。
+
+\section{界面详细设计}
+
+\subsection{登录页布局与控件说明}
+\texttt{LoginView}：账号、密码输入框与登录按钮；失败用 Element Plus Message 提示。
+
+\subsection{页面交互逻辑}
+\begin{itemize}
+    \item 用户管理（admin）：筛选角色/学院/状态；新增/编辑对话框；重置密码对话框；启停与删除确认；
+    \item 学院管理（admin）：表格展示，新增编辑，删除确认；
+    \item 模板列表/详情/编辑：列表刷新；新建与发版编辑 structure/format JSON；状态切换。
+\end{itemize}
+
+\subsection{页面输入校验规则}
+前端非空校验 + 密码长度不少于 6；学生/教师必须选学院；后端再次做 Bean Validation 与业务规则校验，防止绕过。
+
+\section{出错处理详细设计}
+
+\subsection{模块内部异常分类}
+\begin{itemize}
+    \item 参数校验失败：400；
+    \item 认证失败：401；
+    \item 授权失败：403；
+    \item 资源不存在：404；
+    \item 业务冲突（唯一键、引用约束）：422；
+    \item 未预期异常：500。
+\end{itemize}
+
+\subsection{异常捕获流程}
+业务层抛 \texttt{BizException(code,message)} → \texttt{GlobalExceptionHandler} 转为统一 JSON；Validation 异常同样封装为 message 列表或首条消息。
+
+\subsection{异常返回信息定义}
+响应体固定三字段 code/message/data；HTTP 状态与业务码尽量对齐契约。
+
+\subsection{异常恢复处理方案}
+客户端提示后可重试；登录态失效跳转登录页；生产部署应保证配置环境变量正确，避免数据库连接失败导致整站 502。
+
+\section{安全详细设计}
+
+\subsection{身份校验逻辑}
+JWT 过滤器解析令牌；方法级 \texttt{@PreAuthorize("hasRole('admin')")}；角色写入时使用 \texttt{ROLE\_} + 枚举名。
+
+\subsection{数据加密处理设计}
+传输建议 HTTPS（部署侧）；静态密码哈希 BCrypt；JWT 使用足够长度随机密钥；密钥仅存环境变量/服务器本地配置。
+
+\subsection{防攻击处理逻辑}
+\begin{itemize}
+    \item 登录失败信息不区分“无此用户/密码错”；
+    \item CORS 按部署需要配置；
+    \item 写接口均需认证；敏感操作仅 admin；
+    \item SQL 访问通过 JPA 参数绑定，避免拼接注入。
+\end{itemize}
+
+\section{维护详细设计}
+
+\subsection{日志模块设计}
+应用日志输出登录失败、权限拒绝、模板发布等 INFO/WARN；使用 Spring Boot 默认日志，级别 \texttt{com.papergen=INFO}。
+
+\subsection{配置项设计}
+\begin{itemize}
+    \item \texttt{MYSQL\_URL} / \texttt{MYSQL\_USER} / \texttt{MYSQL\_PASSWORD}；
+    \item \texttt{JWT\_SECRET}、\texttt{JWT} 过期小时；
+    \item \texttt{DEMO\_DATA\_ENABLED}：是否种子演示账号；
+    \item \texttt{application-local.yml} 仅本地覆盖，不入库。
+\end{itemize}
+
+\subsection{数据备份逻辑}
+依赖 MySQL 定期备份；模板版本表保留历史，业务侧不允许覆盖历史 JSON，降低误操作损害。
+
+\begin{figure}[htbp]
+    \centering
+    % \includegraphics[width=0.85\textwidth]{role2_auth_flow.png}
+    \caption{角色2登录鉴权与管理端调用关系示意（实现后可替换为截图）}
+\end{figure}
+
+\end{document}

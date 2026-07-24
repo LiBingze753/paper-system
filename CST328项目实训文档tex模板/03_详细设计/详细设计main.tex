@@ -1,0 +1,622 @@
+% !TeX program = xelatex
+\documentclass{../template/softeng}
+\usepackage{longtable}
+\usepackage{ragged2e}
+\renewcommand{\arraystretch}{1.22}
+\setlength{\emergencystretch}{4em}
+\AtBeginEnvironment{longtable}{\small\sloppy}
+
+\begin{document}
+\sloppy
+
+\doccover{详细设计说明书}
+{在线论文文档自动生成系统}
+{V2.0}
+
+\tableofcontents
+\newpage
+
+\begin{revrecord}
+V1.0 & 2026-07-14 & 项目组 & 项目组 & 各成员完成账户、模板、文献导出、编辑资源和批阅分稿 \\
+\hline
+V2.0 & 2026-07-17 & 项目组 & 项目负责人 & 按完整实现汇总类、接口、数据、算法、异常与测试设计 \\
+\hline
+\end{revrecord}
+
+\section{引言}
+
+\subsection{编写目的}
+本文档在《概要设计说明书》的基础上，描述在线论文文档自动生成系统各模块可直接指导编码和测试的实现细节，包括后端类与职责、前端页面与组件、REST 接口、数据库结构、结构化正文协议、模板协议、关键算法、事务并发、异常处理、安全校验和测试追踪。
+
+本文档以当前 \texttt{codex/full-requirements} 完整实现为事实基线。旧模板和各成员分稿中的有效内容已经合并；与现有实现冲突的异步导出、Redis 队列、重复快照模型等内容不作为当前设计。
+
+\subsection{适用范围}
+本文档适用于 Java 17、Spring Boot 3.3.5、MySQL 8、Vue 3、Vite 6 的当前模块化单体。论文类型固定为课程论文、毕业论文和项目论文；三类论文均可在绑定教师后进入在线批阅。
+
+\subsection{命名约定}
+\begin{itemize}
+    \item Java 包根为 \texttt{com.papergen}，控制器、服务、实体、仓储、文档和安全代码分别位于对应子包；
+    \item REST 规范前缀为 \texttt{/api/v1}，论文规范资源名使用复数 \texttt{/papers}；
+    \item 数据库表按领域使用 \texttt{sys\_}、\texttt{tm\_}、\texttt{paper\_}、\texttt{res\_}、\texttt{ref\_}、\texttt{sub\_} 等前缀；
+    \item 数据库和接口枚举采用小写英文，批阅动作和等级按契约使用大写枚举；
+    \item 时间使用 UTC 语义的 \texttt{Instant}，数据库字段使用 \texttt{TIMESTAMP(6)}。
+\end{itemize}
+
+\section{公共契约设计}
+
+\subsection{技术组件}
+\begin{longtable}{|p{0.22\linewidth}|p{0.28\linewidth}|p{0.40\linewidth}|}
+\hline
+\textbf{领域} & \textbf{组件} & \textbf{用途} \\ \hline
+后端框架 & Spring Boot 3.3.5 & Web、校验、事务、配置和应用启动。 \\ \hline
+认证授权 & Spring Security、JWT & 无状态认证、请求过滤、角色与登录上下文。 \\ \hline
+数据访问 & Spring Data JPA、Flyway & ORM、事务仓储以及 V1--V4 迁移。 \\ \hline
+前端 & Vue 3、Vite 6、Element Plus & 单页应用、页面组件、构建和 UI。 \\ \hline
+编辑器 & Tiptap 3 / ProseMirror & 白名单结构化正文和自定义图片、表格、引用节点。 \\ \hline
+DOCX & Apache POI 5.5.1 & Word 文档、样式、页眉页脚、图片和表格。 \\ \hline
+PDF & OpenHTMLToPDF/PDFBox 1.1.37 & 将同源 XHTML/CSS 转换为可验证 PDF。 \\ \hline
+\end{longtable}
+
+\subsection{统一响应与异常}
+普通 JSON 接口返回：
+\begin{lstlisting}
+{
+  "code": 0,
+  "message": "success",
+  "data": { }
+}
+\end{lstlisting}
+
+\texttt{ApiResponse} 负责响应包装；\texttt{BizException} 携带 HTTP/业务错误码和面向用户的信息；\texttt{GlobalExceptionHandler} 统一转换参数校验、业务异常和未处理异常。下载接口直接返回正确的 MIME、文件名和二进制数据，不再套 JSON。
+
+\subsection{身份上下文}
+\texttt{JwtAuthFilter} 从 \texttt{Authorization: Bearer <token>} 解析令牌，\texttt{JwtService} 验证签名和有效期，认证成功后建立 Spring Security 身份。\texttt{LoginUser.require()} 为服务层提供 \texttt{id}、\texttt{role}、\texttt{collegeId}。客户端请求中的用户 ID 不能替代登录上下文。
+
+\subsection{核心枚举}
+\begin{longtable}{|p{0.20\linewidth}|p{0.70\linewidth}|}
+\hline
+\textbf{枚举} & \textbf{合法值} \\ \hline
+\texttt{UserRole} & \texttt{admin}、\texttt{student}、\texttt{teacher} \\ \hline
+\texttt{EnableStatus} & \texttt{enabled}、\texttt{disabled} \\ \hline
+\texttt{PaperType} & \texttt{course}、\texttt{graduation}、\texttt{project} \\ \hline
+\texttt{PaperStatus} & \texttt{draft}、\texttt{editing}、\texttt{submitted}、\texttt{reviewing}、\texttt{returned}、\texttt{completed} \\ \hline
+\texttt{ReviewAction} & \texttt{RETURN}、\texttt{PASS} \\ \hline
+\texttt{ReviewGrade} & \texttt{EXCELLENT}、\texttt{GOOD}、\texttt{MEDIUM}、\texttt{PASS}、\texttt{FAIL} \\ \hline
+\texttt{SnapshotType} & 当前学生提交使用 \texttt{student\_submit} \\ \hline
+\texttt{AnnotationStatus} & \texttt{unresolved} 等批注处理状态 \\ \hline
+\end{longtable}
+
+\section{SD-01 账户与鉴权模块}
+
+\subsection{实现组成}
+\begin{longtable}{|p{0.25\linewidth}|p{0.65\linewidth}|}
+\hline
+\textbf{类/文件} & \textbf{职责} \\ \hline
+\texttt{AuthController} & 登录、注册、注册学院、退出、当前用户和修改密码入口。 \\ \hline
+\texttt{AuthService} & 用户名查询、密码哈希校验、注册约束、令牌签发和密码修改。 \\ \hline
+\texttt{SecurityConfig} & 无状态安全链、公开路径和受保护路径配置。 \\ \hline
+\texttt{JwtAuthFilter/JwtService} & 请求令牌解析、签名/过期验证和认证上下文创建。 \\ \hline
+\texttt{LoginView/RegisterView} & 登录注册表单、错误展示和成功后路由跳转。 \\ \hline
+\texttt{api/client.js} & 自动携带令牌；收到 401 时清理会话并跳转登录。 \\ \hline
+\end{longtable}
+
+\subsection{接口}
+\begin{longtable}{|p{0.10\linewidth}|p{0.36\linewidth}|p{0.44\linewidth}|}
+\hline
+POST & \texttt{/api/v1/auth/login} & 用户名、密码登录，返回令牌和用户信息。 \\ \hline
+POST & \texttt{/api/v1/auth/register} & 注册学生或允许的用户资料，密码入库前哈希。 \\ \hline
+GET & \texttt{/api/v1/auth/colleges} & 返回注册页面可选的启用学院。 \\ \hline
+POST & \texttt{/api/v1/auth/logout} & 客户端结束当前会话；本期不维护 JWT 黑名单。 \\ \hline
+GET & \texttt{/api/v1/auth/me} & 返回当前登录用户。 \\ \hline
+PUT & \texttt{/api/v1/auth/password} & 校验原密码后修改本人密码。 \\ \hline
+\end{longtable}
+
+\subsection{登录算法}
+\begin{lstlisting}[language=Java]
+login(username, password):
+  user = findByUsername(username)
+  if user missing, disabled, or password mismatch:
+      reject with one generic message
+  token = sign(user.id, user.role, expiration)
+  return token and safe user view
+\end{lstlisting}
+失败提示不得区分“账号不存在”和“密码错误”。前端不得在日志中输出密码或完整令牌，部署环境必须外置 JWT 密钥。
+
+\section{SD-02 学院与用户模块}
+
+\subsection{实现组成}
+\texttt{CollegeController}、\texttt{CollegeService}、\texttt{CollegeRepository} 负责学院增删改查；\texttt{UserController}、\texttt{UserService}、\texttt{SysUserRepository} 负责用户列表、详情、创建、更新、冻结、重置密码和删除。前端对应 \texttt{CollegeView.vue} 与 \texttt{UsersView.vue}。管理写接口要求管理员角色。
+
+\subsection{业务规则}
+\begin{enumerate}
+    \item 学院编码和用户名全局唯一；学院名称、编码和用户姓名不能为空；
+    \item 学生、教师可关联学院，管理员可不关联学院；
+    \item 停用学院不再用于新建模板或注册选择，历史数据仍保留；
+    \item 用户冻结后不能建立新会话；重置密码必须重新哈希；
+    \item 删除学院前检查模板等业务关联，删除用户不得破坏既有论文和历史记录。
+\end{enumerate}
+
+\subsection{接口}
+\begin{longtable}{|p{0.11\linewidth}|p{0.39\linewidth}|p{0.40\linewidth}|}
+\hline
+GET/POST & \texttt{/api/v1/colleges} & 查询或创建学院。 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/colleges/\{id\}} & 更新或按约束删除学院。 \\ \hline
+GET/POST & \texttt{/api/v1/users} & 用户列表或创建用户。 \\ \hline
+\shortstack{GET/PUT/\\DELETE} & \texttt{/api/v1/users/\{id\}} & 用户详情、更新或删除。 \\ \hline
+PUT & \texttt{/api/v1/users/\{id\}/status} & 启用或冻结用户。 \\ \hline
+PUT & \texttt{/api/v1/users/\{id\}/password} & 管理员重置密码。 \\ \hline
+\end{longtable}
+
+\section{SD-03 模板管理模块}
+
+\subsection{实现组成}
+\begin{longtable}{|p{0.30\linewidth}|p{0.60\linewidth}|}
+\hline
+\textbf{类/组件} & \textbf{职责} \\ \hline
+\texttt{TemplateController}、\texttt{TemplateService} & 模板筛选、详情、创建、更新发版、启停和版本查询。 \\ \hline
+\texttt{PaperTemplate}、\texttt{TemplateVersion} & 可变模板主记录与不可变版本实体。 \\ \hline
+\texttt{TemplateStructureCodec} & 结构 JSON 规范化、必需分区和论文类型校验。 \\ \hline
+\texttt{TemplateFormatCodec} & 页面、文字、段落和页眉页脚规则的类型化解析与规范编码。 \\ \hline
+\texttt{TemplateList/Detail/EditView} & 模板筛选、版本详情和编辑发布页面。 \\ \hline
+\texttt{StructureDesigner}、\texttt{FormatDesigner} & 可视化结构、页面和格式控件。 \\ \hline
+\texttt{TemplatePreview} & 使用样例数据实时显示模板效果。 \\ \hline
+\end{longtable}
+
+\subsection{结构协议}
+模板结构至少表达固定文档分区及其顺序、层级、必填和可编辑性：封面、原创声明、中文摘要与关键词、英文摘要与关键词、正文多级章节、参考文献和附录。服务端规范化后生成稳定 JSON；课程、毕业和项目模板可以具有不同标题与章节，但不能缺失系统要求的核心分区。
+
+\begin{lstlisting}
+{
+  "sections": [
+    {"key":"cover", "title":"封面", "required":true,
+     "editable":true, "level":1, "children":[]},
+    {"key":"body", "title":"正文", "required":true,
+     "editable":true, "level":1, "children":[]},
+    {"key":"references", "title":"参考文献",
+     "required":true, "editable":false, "level":1}
+  ]
+}
+\end{lstlisting}
+
+\subsection{格式协议}
+格式 JSON 包含 A4 页面、上下左右页边距、装订线、正文和各级标题的中英文字体/字号/粗体/对齐/行距/首行缩进/段前段后，以及页眉页脚、首页差异和页码设置。\texttt{TemplateFormatCodec} 对数值范围、字体名、颜色、对齐和枚举做白名单校验，渲染器只使用规范对象。
+
+\subsection{版本发布算法}
+\begin{lstlisting}[language=Java]
+saveTemplate(request):
+  require admin and valid college/type
+  structure = normalizeAndValidate(request.structure)
+  format = decodeValidateAndEncode(request.format)
+  if create:
+      insert template, version = 1.0.0
+  else:
+      version = bumpPatch(currentVersion)
+      update mutable template fields
+      insert immutable template_version
+  update currentVersion in same transaction
+\end{lstlisting}
+旧版本只读；论文仅保存 \texttt{templateVersionId}，因此模板更新不会改变已有论文。
+
+\subsection{接口}
+\begin{longtable}{|p{0.10\linewidth}|p{0.42\linewidth}|p{0.38\linewidth}|}
+\hline
+GET & \texttt{/api/v1/templates} & 按学院、论文类型和状态筛选可见模板。 \\ \hline
+GET & \texttt{/api/v1/templates/\{id\}} & 当前模板与当前版本详情。 \\ \hline
+POST & \texttt{/api/v1/templates} & 创建模板并发布首个版本。 \\ \hline
+PUT & \texttt{/api/v1/templates/\{id\}} & 更新并发布新版本。 \\ \hline
+PATCH & \texttt{/api/v1/templates/\{id\}/status} & 启用或停用模板。 \\ \hline
+GET & \texttt{/api/v1/templates/\{id\}/versions} & 版本列表。 \\ \hline
+GET & \texttt{/api/v1/templates/\{id\}/versions/\{ver\}} & 指定历史版本。 \\ \hline
+\end{longtable}
+
+\section{SD-04 论文与章节模块}
+
+\subsection{实现组成}
+\texttt{PaperCrudController/PaperCrudService} 负责论文创建、可见列表、详情、标题更新和删除；\texttt{ChapterController/ChapterService} 负责章节保存；\texttt{PaperSnapshotAssembler} 负责提交快照数据组装。前端由 \texttt{PaperListView}、\texttt{PaperCreateView} 和 \texttt{PaperEditorView} 组成。
+
+\subsection{论文创建}
+请求为 \texttt{\{title, templateId, teacherId?\}}。服务端执行：
+\begin{enumerate}
+    \item 要求当前用户为学生，模板存在、启用且属于学生学院；
+    \item 读取模板当前版本并保存 \texttt{template\_version\_id}；
+    \item 若为课程论文，要求教师存在、角色为教师且与学生同学院；其他论文忽略批阅入口；
+    \item 插入 \texttt{paper\_paper}，状态为 \texttt{draft}，锁版本为 0；
+    \item 按结构协议深度优先生成固定章节树，写入层级、排序、必填和可编辑标志；
+    \item 在同一事务中返回完整论文详情，任一步失败全部回滚。
+\end{enumerate}
+
+\subsection{论文可见性与可编辑性}
+学生仅可见本人论文；教师仅可见分配给本人且已进入提交/完成范围的课程论文；管理员可执行管理查询但不编辑学生正文。当前正文、标题和图片写接口仅允许未锁定的 \texttt{draft}、\texttt{returned}；文献服务额外识别旧数据中的 \texttt{editing} 兼容状态。删除仅允许论文作者删除草稿或退回论文，并在事务提交后清理图片文件。
+
+\subsection{章节保存契约}
+请求字段为 \texttt{content}、可选 \texttt{contentJson} 和必需 \texttt{lockVersion}。保存步骤如下：
+\begin{lstlisting}[language=Java]
+updateChapter(paperId, chapterId, request):
+  paper = requireOwnedEditablePaperForUpdate(paperId)
+  chapter = requireChapterBelongsToPaper(chapterId, paperId)
+  if request.lockVersion != chapter.lockVersion: return 409
+  json = request.contentJson or wrapPlainText(request.content)
+  normalized = richDocumentCodec.validateAndNormalize(json)
+  validate every resourceId/referenceId belongs to paper
+  save content_json and derived plain content
+  synchronize ref_citation rows
+  increment lock_version
+\end{lstlisting}
+
+客户端发生 409 时不得静默覆盖服务器内容；需要保留本地正文，提示刷新或人工处理冲突。
+
+\subsection{论文接口}
+\begin{longtable}{|p{0.10\linewidth}|p{0.43\linewidth}|p{0.37\linewidth}|}
+\hline
+\shortstack{POST/\\GET} & \texttt{/api/v1/papers} & 创建论文或获取当前角色可见列表。 \\ \hline
+GET & \texttt{/api/v1/papers/teachers} & 返回课程论文可选教师。 \\ \hline
+GET & \texttt{/api/v1/papers/\{id\}} & 论文、冻结模板、章节、图片和文献。 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/papers/\{id\}} & 带锁版本更新题目，或按状态删除论文。 \\ \hline
+PUT & \texttt{/api/v1/papers/}\allowbreak\texttt{\{paperId\}/chapters/}\allowbreak\texttt{\{chapterId\}} & 保存纯文本兼容字段与结构化正文。 \\ \hline
+\end{longtable}
+
+\section{SD-05 编辑器与资源模块}
+
+\subsection{结构化正文协议}
+章节 \texttt{contentJson} 是 ProseMirror \texttt{doc}。允许的节点/标记如下。
+\begin{longtable}{|p{0.20\linewidth}|p{0.70\linewidth}|}
+\hline
+\textbf{节点/标记} & \textbf{约束} \\ \hline
+\texttt{doc} & 唯一根节点，内容为允许的块级节点。 \\ \hline
+\texttt{paragraph} & 支持对齐和首行缩进属性。 \\ \hline
+\texttt{heading} & 仅允许 1--3 级，支持对齐。 \\ \hline
+\texttt{text} & 支持粗体、斜体等允许的 mark，文本按原样转义。 \\ \hline
+\texttt{image} & 属性为 \texttt{resourceId}、题注、对齐和宽度百分比。 \\ \hline
+\texttt{table} & 属性为 \texttt{grid} 或 \texttt{three-line} 及题注；包含行、表头和单元格。 \\ \hline
+\texttt{citation} & 原子节点，只保存本论文的 \texttt{referenceId}，界面渲染为当前序号。 \\ \hline
+\end{longtable}
+
+服务端限制 JSON 大小、树深、节点数、表格行列和属性范围。任意 HTML、脚本、外链图片或未知节点都不作为可信内容保存。旧纯文本读取时包装为段落 JSON，首次结构化保存时同时更新纯文本摘要。
+
+\subsection{前端编辑器}
+\texttt{RichChapterEditor.vue} 组合 Tiptap 扩展；图片、学术表格和引用节点分别由 \texttt{ImageNode.js}、\texttt{AcademicTable.js}、\texttt{CitationNode.js} 定义；\texttt{TableToolbar.vue} 和 \texttt{CitationPicker.vue} 提供操作面板；\texttt{editorCommands.js} 统一标题、粗体、对齐、缩进和表格命令。
+
+\texttt{chapterSave.js} 维护脏状态、防抖定时器、正在保存状态、最后成功时间和错误信息。切换章节、路由离开、预览、导出和提交前调用 \texttt{flush}。只读论文复用渲染组件但关闭编辑命令。
+
+\subsection{图片资源}
+上传请求为 \texttt{multipart/form-data}，字段为 \texttt{paperId}、\texttt{chapterId} 和 \texttt{file}。\texttt{ResourceService} 同时检查文件大小、扩展语义、声明 MIME 与 PNG/JPEG 二进制签名；文件名只作为显示元数据，实际以 UUID 存入 \texttt{PAPER\_STORAGE\_DIR}。
+
+删除图片前扫描论文全部章节的结构化正文。若仍存在相同 \texttt{resourceId}，返回 409；否则删除数据库记录，并在事务成功提交后删除物理文件。事务回滚时清理刚上传的文件，避免数据库和磁盘部分成功。
+
+\subsection{资源接口}
+\begin{longtable}{|p{0.11\linewidth}|p{0.40\linewidth}|p{0.39\linewidth}|}
+\hline
+POST & \texttt{/api/v1/resources/images} & 上传 PNG/JPEG，最大 5 MiB。 \\ \hline
+GET & \texttt{/api/v1/resources?chapterId=...} & 查询有权章节的图片。 \\ \hline
+GET & \texttt{/api/v1/resources/\{id\}/content} & 权限校验后返回图片二进制。 \\ \hline
+DELETE & \texttt{/api/v1/resources/\{id\}} & 删除未被正文引用的图片。 \\ \hline
+\end{longtable}
+
+\section{SD-06 文献与引用模块}
+
+\subsection{实现组成}
+\texttt{ReferenceController}、\texttt{ReferenceService} 和 \texttt{ReferenceRepository} 维护文献；\texttt{CitationService} 与 \texttt{CitationRepository} 同步正文引用；\texttt{referenceLabels.js} 根据文献当前顺序计算正文标签。参考文献区嵌入论文编辑页。
+
+\subsection{数据与规则}
+文献字段包括作者、题名、来源、出版年、卷、期、页码、DOI 和 \texttt{orderNo}。作者和题名必填；文献只能属于一篇论文，序号从 1 连续排列。正文引用节点保存文献 ID，不保存显示序号，因而重排文献后无需重写正文 JSON。
+
+创建文献取当前最大序号加一。删除前查询引用关系，仍被引用时返回 409。删除成功后先把剩余序号临时写为负数，再按新顺序写回 1..n，避免唯一索引中间冲突。重排序请求必须包含当前论文全部文献 ID、不得重复、不得混入其他论文 ID。
+
+\subsection{接口}
+\begin{longtable}{|p{0.12\linewidth}|p{0.46\linewidth}|p{0.32\linewidth}|}
+\hline
+GET/POST & \texttt{/api/v1/papers/\{paperId\}/references} & 查询或新增文献。 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/papers/}\allowbreak\texttt{\{paperId\}/references/}\allowbreak\texttt{\{id\}} & 更新或删除未被引用文献。 \\ \hline
+POST & \texttt{/api/v1/papers/\{paperId\}/references/reorder} & 按完整 ID 列表重新编号。 \\ \hline
+\end{longtable}
+
+\section{SD-07 预览与导出模块}
+
+\subsection{统一文档模型}
+\texttt{PaperDocumentAssembler} 在权限校验后读取论文元数据、绑定的模板版本、章节树、结构化正文、受控资源、排序文献和引用映射，生成 \texttt{PaperDocumentModel}。预览、DOCX、PDF 和快照组装共享同一语义来源，避免不同输出各自拼接造成内容漂移。
+
+\subsection{XHTML 预览}
+\texttt{XhtmlPaperRenderer} 遍历文档模型，将允许节点转义为 XHTML，模板格式转为受控 CSS。\texttt{PreviewController} 返回 XHTML、页面配置和资源 ID；前端 \texttt{PaperPreviewView/PaperPages} 按 A4、页边距、页眉页脚和分页规则展示。客户端 HTML 不作为渲染输入。
+
+\subsection{DOCX 渲染}
+\texttt{DocxPaperRenderer} 使用 Apache POI 创建真正的 OPC/Word 文档，处理：A4 与页边距、标题和正文样式、字体/字号、对齐、行距、首行缩进、页眉页脚、页码与分页；逐节点写入段落、图片、题注、网格表/三线表和引用序号；最后按模板格式输出参考文献列表。\texttt{DocxExportService} 负责权限、模型组装、安全文件名和下载响应。
+
+\subsection{PDF 渲染}
+\texttt{PdfPaperRenderer} 将同源 XHTML/CSS 交给 OpenHTMLToPDF。部署通过 \texttt{PAPER\_CJK\_FONT} 提供可嵌入中文 TTF/OTF 字体；缺失或不可读时返回明确错误，禁止生成乱码文件。\texttt{PdfExportService} 负责权限、组装和下载元数据。
+
+\subsection{接口与失败处理}
+\begin{longtable}{|p{0.10\linewidth}|p{0.46\linewidth}|p{0.34\linewidth}|}
+\hline
+GET & \texttt{/api/v1/papers/\{paperId\}/preview} & 返回整篇 XHTML 和页面配置。 \\ \hline
+GET & \texttt{/api/v1/papers/\{paperId\}/export/docx} & 同步返回真实 DOCX。 \\ \hline
+GET & \texttt{/api/v1/papers/\{paperId\}/export/pdf} & 同步返回真实 PDF。 \\ \hline
+\end{longtable}
+
+遇到悬空图片、无权限资源、无效引用或损坏模板时，渲染在生成响应前失败并返回可定位错误；导出不修改正文和论文状态。V1 中 \texttt{exp\_export\_task} 当前未被业务代码使用，不存在任务创建、轮询或 Redis 队列。
+
+\section{SD-08 提交、批阅与历史模块}
+
+\subsection{实现组成}
+\texttt{PaperController/PaperService} 负责提交、详情、历史和批注；\texttt{ReviewController} 提供规范批阅、待批和快照接口；\texttt{PaperSnapshotAssembler} 组装快照；\texttt{SnapshotSelectionVerifier} 核验精确选区。前端由 \texttt{ReviewPendingView}、\texttt{ReviewDetailView}、\texttt{SnapshotAnnotator} 和 \texttt{PaperHistoryView} 组成。
+
+\subsection{提交算法与事务}
+\begin{lstlisting}[language=Java]
+submit(paperId):
+  paper = select paper for update
+  require current student owns paper
+  require type == course and teacher assigned
+  require status in {draft, returned} and not locked
+  snapshotJson = serverSideSnapshotAssembler.assemble(paperId)
+  reject if semantically equal to latest snapshot
+  mark old current snapshot false
+  insert next version snapshot as current
+  set paper.status=submitted, isLocked=true,
+      submittedAt=now, currentSnapshotId=newId
+  append status log
+  commit atomically
+\end{lstlisting}
+
+快照 JSON 统一包含论文元数据、冻结模板、章节及其资源、参考文献和引用。兼容请求字段 \texttt{contentJson} 不作为快照权威来源。论文行写锁、快照 \texttt{(paperId, versionSeq)} 唯一约束和 409 转换共同防止重复版本。
+
+\subsection{教师待批与可见性}
+待批列表只查询当前教师 ID 且状态为 \texttt{submitted} 的论文。快照详情对论文作者、指定教师和允许的管理员可见；普通教师不能通过猜测快照 ID 访问他人论文。教师只能在当前快照和当前待批状态下新增或修改批注。
+
+\subsection{精确批注}
+创建请求包含论文、章节、范围起止、选中原文和批注内容等字段。\texttt{SnapshotSelectionVerifier} 从不可变快照提取章节规范文本，检查范围非空、边界合法且选中原文完全一致，再由服务端生成 \texttt{anchorJson}。旧的 0..0 章节级批注可读取兼容，新精确批注不得伪造选区。
+
+批注记录绑定快照版本。批阅结束或产生新快照后，历史批注不可修改；删除采用软删除。学生可在对应原文范围查看高亮和教师意见。
+
+\subsection{退回与通过}
+\begin{longtable}{|p{0.18\linewidth}|p{0.32\linewidth}|p{0.40\linewidth}|}
+\hline
+\textbf{动作} & \textbf{校验} & \textbf{结果} \\ \hline
+\texttt{RETURN} & 当前用户为指定教师；论文已提交；退回原因非空。 & 写入批阅记录；状态变为 \texttt{returned}；解除锁定；保留快照和批注。 \\ \hline
+\texttt{PASS} & 当前用户为指定教师；论文已提交；总评分 0--100 且等级非空。 & 写入批阅记录；状态变为 \texttt{completed}；保持锁定；历史只读。 \\ \hline
+\end{longtable}
+
+批阅使用论文行写锁，结果记录、论文状态和状态日志在同一事务中写入。时间线合并快照事件、批阅事件和状态日志，按时间倒序返回。
+
+\subsection{接口}
+\begin{longtable}{|p{0.10\linewidth}|p{0.43\linewidth}|p{0.37\linewidth}|}
+\hline
+POST & \texttt{/api/v1/papers/submit} & 学生提交课程论文。 \\ \hline
+POST & \texttt{/api/v1/reviews} & 指定教师执行 RETURN 或 PASS。 \\ \hline
+GET & \texttt{/api/v1/reviews/pending} & 当前教师待批列表。 \\ \hline
+GET & \texttt{/api/v1/reviews/snapshots/\{id\}} & 有权限的不可变快照。 \\ \hline
+GET & \texttt{/api/v1/papers/detail/\{paperId\}} & 论文、当前快照、批注、批阅和日志详情。 \\ \hline
+GET & \texttt{/api/v1/papers/history/\{paperId\}} & 合并时间线。 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/papers/annotation...} & 查询或新增批注。 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/papers/annotation/\{id\}} & 创建者在当前批阅阶段更新或软删除批注。 \\ \hline
+\end{longtable}
+
+兼容前缀 \texttt{/api/v1/paper} 和兼容批阅入口只服务旧客户端；新前端必须使用 \texttt{/api/v1/papers} 与 \texttt{/api/v1/reviews}。
+
+\section{SD-09 前端公共与运行支撑}
+
+\subsection{路由与布局}
+路由元数据声明登录要求和角色集合。公共请求层负责令牌、统一数据解包和错误转换；角色布局按管理员、学生、教师显示菜单。路由守卫必须与服务端权限规则一致，但服务端始终是最终授权者。
+
+\begin{longtable}{|p{0.28\linewidth}|p{0.62\linewidth}|}
+\hline
+\textbf{页面} & \textbf{主要状态与异常} \\ \hline
+登录/注册 & 提交中、字段错误、登录失败、学院加载失败。 \\ \hline
+模板列表/编辑/详情 & 筛选、加载、校验错误、版本发布、启停确认和只读历史。 \\ \hline
+论文列表/创建 & 三类论文、课程教师必填、空数据、删除确认和权限错误。 \\ \hline
+论文编辑 & 章节选择、脏状态、保存中/成功/失败、409 冲突、只读、资源和文献面板。 \\ \hline
+预览/导出 & 强制保存、加载错误、分页展示、二进制下载失败。 \\ \hline
+待批/批阅/历史 & 空列表、快照加载、选区批注、表单校验、状态变化和时间线。 \\ \hline
+\end{longtable}
+
+\subsection{外置配置}
+\begin{longtable}{|p{0.30\linewidth}|p{0.60\linewidth}|}
+\hline
+\textbf{配置} & \textbf{用途} \\ \hline
+数据库 URL/用户名/密码 & MySQL 8 数据源，生产环境以密钥或环境变量提供。 \\ \hline
+JWT 密钥与有效期 & 令牌签名和过期控制，禁止使用仓库默认值部署。 \\ \hline
+\texttt{PAPER\_STORAGE\_DIR} & 图片存储根目录，默认开发值为 \texttt{./storage}。 \\ \hline
+\texttt{PAPER\_CJK\_FONT} & PDF 中文字体文件路径。 \\ \hline
+前端 API 基址 & 开发代理或生产 \texttt{/api/v1} 地址。 \\ \hline
+\end{longtable}
+
+\section{数据库详细设计}
+
+\subsection{迁移演进}
+\begin{longtable}{|p{0.16\linewidth}|p{0.74\linewidth}|}
+\hline
+\textbf{版本} & \textbf{内容} \\ \hline
+V1 & 建立用户、学院、模板、论文、章节、资源、文献引用、快照、批注/批阅、状态日志以及早期预留表。 \\ \hline
+V2 & 修复集成契约：增加论文锁定和当前快照；统一完成状态；把重复提交快照合并到 \texttt{sub\_snapshot} 并删除重复表；增加快照/批阅外键。 \\ \hline
+V3 & 为章节增加 \texttt{lock\_version}；为资源增加原名、MIME、大小和唯一存储键。 \\ \hline
+V4 & 为章节增加 \texttt{content\_json}、\texttt{editable\_flag}；为批注增加 \texttt{selected\_text}、\texttt{anchor\_json}。 \\ \hline
+\end{longtable}
+已发布迁移不得修改；任何新结构只能新增后续版本。Hibernate 使用 \texttt{validate}，Flyway 是可执行结构的唯一来源。
+
+\subsection{基础与模板表}
+\begin{longtable}{|p{0.22\linewidth}|p{0.29\linewidth}|p{0.39\linewidth}|}
+\hline
+\textbf{表} & \textbf{关键字段} & \textbf{约束/说明} \\ \hline
+\texttt{sys\_college} & id, name, code, status, created/updated & code 唯一；模板和用户关联。 \\ \hline
+\texttt{sys\_user} & username, password\_hash, name, role, college\_id, status & username 唯一；学院删除时关联按迁移策略处理。 \\ \hline
+\texttt{tm\_template} & name, college\_id, paper\_type, status, current\_version & 模板主记录可启停；学院+类型用于筛选。 \\ \hline
+\texttt{tm\_template\_version} & template\_id, version\_no, structure\_json, format\_json, published\_at/by & (template\_id, version\_no) 唯一；发布后只读。 \\ \hline
+\end{longtable}
+
+\subsection{论文、章节和资源表}
+\begin{longtable}{|p{0.21\linewidth}|p{0.34\linewidth}|p{0.35\linewidth}|}
+\hline
+\textbf{表} & \textbf{关键字段} & \textbf{约束/说明} \\ \hline
+\texttt{paper\_paper} & title, student\_id, teacher\_id, template\_version\_id, lock\_version, status, submitted\_at, is\_locked, current\_snapshot\_id & 学生和模板版本必需；课程教师由服务层强制；论文行用于提交/批阅写锁。 \\ \hline
+\texttt{paper\_chapter} & paper\_id, parent\_id, level\_no, sort\_order, title, content, required\_flag, lock\_version, content\_json, editable\_flag & 自关联章节树；删除论文级联；章节锁版本用于保存冲突。 \\ \hline
+\texttt{res\_resource} & paper\_id, chapter\_id, resource\_type, url, table\_data, caption, style\_json, original\_name, mime\_type, size\_bytes, storage\_key & 当前图片使用后五项；storage\_key 唯一；旧表格资源字段兼容，当前表格在正文 JSON。 \\ \hline
+\end{longtable}
+
+\subsection{文献与引用表}
+\begin{longtable}{|p{0.21\linewidth}|p{0.36\linewidth}|p{0.33\linewidth}|}
+\hline
+\textbf{表} & \textbf{关键字段} & \textbf{约束/说明} \\ \hline
+\texttt{ref\_reference} & paper\_id, authors, title, source, publication\_year, volume, issue\_no, pages, doi, order\_no & (paper\_id, order\_no) 唯一；论文删除级联。 \\ \hline
+\texttt{ref\_citation} & paper\_id, reference\_id, chapter\_id, anchor\_pos & 正文保存时同步；引用目标必须属于同一论文。 \\ \hline
+\end{longtable}
+
+\subsection{提交、批阅和历史表}
+\begin{longtable}{|p{0.21\linewidth}|p{0.37\linewidth}|p{0.32\linewidth}|}
+\hline
+\textbf{表} & \textbf{关键字段} & \textbf{约束/说明} \\ \hline
+\texttt{sub\_snapshot} & paper\_id, content\_json, version\_seq, snapshot\_type, operator\_id/role, submit\_time, is\_current, teacher\_id & (paper\_id, version\_seq) 唯一；当前快照由论文外键指向；内容不可变。 \\ \hline
+\texttt{annotation} & paper\_id, chapter\_id, range\_start/end, content, creator\_id, snapshot\_version, status, reply\_content, selected\_text, anchor\_json, is\_deleted & 精确选区与版本绑定；软删除。 \\ \hline
+\texttt{review\_record} & paper\_id, snapshot\_id, teacher\_id, action, comment, score, grade, return\_reason, from/to\_status, summary & 每次退回或通过一条不可变记录。 \\ \hline
+\texttt{paper\_status\_log} & paper\_id, status, operator\_id/role, comment, from/to\_status, created\_at & 提交和批阅状态变化时间线。 \\ \hline
+\end{longtable}
+
+\subsection{兼容与预留表}
+\texttt{rev\_review} 是早期批阅结果结构，当前业务以 \texttt{annotation} 和 \texttt{review\_record} 为准；\texttt{exp\_export\_task} 是早期异步导出预留，当前同步导出不读写该表；\texttt{audit\_log} 是早期审计预留，当前系统通过应用日志和状态日志满足本期追踪。维护人员不得把这些表误认为当前 API 的必经流程。
+
+\subsection{索引与删除策略}
+论文按学生/状态、教师/状态建立组合索引；章节按论文和顺序查询；文献按论文和序号查询；快照、批阅、批注和状态日志均按论文建立索引。删除论文时业务子表按外键级联；资源物理文件由服务在事务提交后删除。教师删除或解绑不得使历史快照、批阅和论文失去可解释性。
+
+\section{事务、并发与一致性设计}
+
+\subsection{事务边界}
+\begin{longtable}{|p{0.25\linewidth}|p{0.65\linewidth}|}
+\hline
+\textbf{操作} & \textbf{事务内容} \\ \hline
+模板发布 & 模板主记录更新与新版本插入同时成功或回滚。 \\ \hline
+论文创建 & 论文主记录与全部模板章节树同时成功或回滚。 \\ \hline
+章节保存 & 正文 JSON、纯文本、引用关系和锁版本在同一事务中更新。 \\ \hline
+文献删除/排序 & 删除和连续重编号在同一事务中完成。 \\ \hline
+图片上传/删除 & 数据库为权威状态，物理文件通过事务回调补偿。 \\ \hline
+提交 & 快照版本、当前标志、论文状态/锁定和状态日志原子写入。 \\ \hline
+批阅 & 批阅记录、论文状态/锁定和状态日志原子写入。 \\ \hline
+\end{longtable}
+
+\subsection{并发策略}
+章节编辑使用 \texttt{paper\_chapter.lock\_version} 乐观锁；论文标题使用论文锁版本；提交与批阅通过 \texttt{findByIdForUpdate} 获取论文行写锁。快照唯一索引作为最终并发防线，捕获唯一冲突后转换为 HTTP 409。前端必须显示冲突，不自动重试写操作。
+
+\section{安全与校验详细设计}
+
+\subsection{授权检查顺序}
+\begin{enumerate}
+    \item 校验 JWT 并取得当前用户；
+    \item 校验操作所需角色；
+    \item 根据资源、章节、文献、快照或批注反查论文；
+    \item 校验学生归属或指定教师关系；
+    \item 校验论文类型、状态和锁定标志；
+    \item 最后校验 DTO、结构化正文和文件内容并执行事务。
+\end{enumerate}
+
+该顺序避免仅依赖前端隐藏按钮或请求中的 \texttt{paperId}。另一学生访问论文、章节、资源、文献或导出均返回 403/404，指定教师之外的教师不能读取快照或批阅。
+
+\subsection{输入与输出安全}
+DTO 使用长度、空值和数值范围校验；正文和模板 JSON 使用类型化白名单；XHTML 渲染统一转义；图片验证 MIME、魔数、大小和规范化路径；下载文件名移除危险字符；错误响应不返回堆栈、数据库信息或物理路径。
+
+\section{错误处理详细设计}
+\begin{longtable}{|p{0.18\linewidth}|p{0.30\linewidth}|p{0.42\linewidth}|}
+\hline
+\textbf{场景} & \textbf{响应} & \textbf{客户端处理} \\ \hline
+令牌缺失/过期 & 401 & 清理会话，跳转登录，保留可恢复的本地编辑状态。 \\ \hline
+角色或数据越权 & 403 & 提示无权限，不展示目标数据。 \\ \hline
+对象不存在 & 404 & 返回列表或上一页，避免继续使用失效 ID。 \\ \hline
+正文/模板非法 & 422 或 400 & 标记具体字段/节点，用户修正后重试。 \\ \hline
+锁版本冲突 & 409 & 保留本地内容，提示刷新并人工决定。 \\ \hline
+图片/文献被引用 & 409 & 引导先从正文移除相应节点。 \\ \hline
+文件或渲染失败 & 500/422 & 不改变论文；记录服务端日志，允许修正配置后重新导出。 \\ \hline
+数据库异常 & 500 & 事务回滚；用户收到统一错误，不泄露 SQL。 \\ \hline
+\end{longtable}
+
+\section{测试与验收设计}
+
+\subsection{后端测试}
+\begin{itemize}
+    \item 安全：登录、公开/受保护路径、角色隔离、学生归属和教师分配；
+    \item 迁移：V1 基线、V2 合并修复、V3 资源/锁、V4 富文本/批注升级；
+    \item 模板与论文：类型化校验、版本冻结、三类论文、课程教师必填和章节初始化；
+    \item 编辑与资源：正文白名单、纯文本兼容、409、图片魔数/大小/归属和引用保护；
+    \item 文献：权限、字段、连续排序、完整重排、正文引用同步和删除保护；
+    \item 渲染：XHTML 转义；Apache POI 重新打开 DOCX 检查文字、样式、图表；PDFBox 重新打开 PDF 检查魔数和文字；
+    \item 批阅：快照不可变、版本唯一、教师隔离、选区伪造/越界、退回/重提/通过和时间线。
+\end{itemize}
+
+\subsection{前端测试}
+Vitest 覆盖 401 会话清理、角色路由、创建规则、自动保存防抖、富文本往返、编辑器命令、图片/表格/引用 schema、文献标签联动、模板序列化、预览模型和精确选区锚点。
+
+\subsection{统一验证}
+合并前运行 \texttt{scripts/verify.ps1}，依次完成 Maven 后端测试、前端干净安装、Vitest、Vite 生产构建、源码/API 冒烟契约和 Git 空白检查。人工验收按照“管理员发布模板--学生创建编辑预览导出--课程提交--教师批注退回--学生重提--教师通过--双方看历史--另一学生越权失败”执行。
+
+\section{需求追踪矩阵}
+\begin{longtable}{|p{0.16\linewidth}|p{0.25\linewidth}|p{0.25\linewidth}|p{0.22\linewidth}|}
+\hline
+\textbf{需求} & \textbf{设计模块} & \textbf{主要实现} & \textbf{验证} \\ \hline
+FR-001--003 & SD-01 & Security/JWT/Auth & 安全与会话测试 \\ \hline
+FR-010--013 & SD-02、SD-03 & College/User/Template & 学院与模板测试 \\ \hline
+FR-020--024 & SD-04、SD-05 & 论文、章节、编辑器、资源 & CRUD、富文本、资源测试 \\ \hline
+FR-030--032 & SD-06 & Reference/Citation & 排序、引用和删除保护测试 \\ \hline
+FR-040--041 & SD-04、SD-05 & lockVersion/chapterSave & 后端 409 与前端防抖测试 \\ \hline
+FR-050--052 & SD-07 & XHTML、POI、PDF 渲染 & 渲染器重新打开测试 \\ \hline
+FR-060--065 & SD-08 & 快照、批注、批阅 & 状态机、快照与选区测试 \\ \hline
+FR-070 & SD-08 & 快照、批阅和状态日志 & 时间线与权限测试 \\ \hline
+\end{longtable}
+
+\appendix
+\section{完整 REST 接口清单}
+\begin{longtable}{|p{0.09\linewidth}|p{0.51\linewidth}|p{0.30\linewidth}|}
+\hline
+\textbf{方法} & \textbf{路径} & \textbf{说明} \\ \hline
+POST & \texttt{/api/v1/auth/login} & 登录 \\ \hline
+POST & \texttt{/api/v1/auth/register} & 注册 \\ \hline
+GET & \texttt{/api/v1/auth/colleges} & 注册可选学院 \\ \hline
+POST & \texttt{/api/v1/auth/logout} & 退出 \\ \hline
+GET & \texttt{/api/v1/auth/me} & 当前用户 \\ \hline
+PUT & \texttt{/api/v1/auth/password} & 修改本人密码 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/colleges} & 学院列表/创建 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/colleges/\{id\}} & 学院更新/删除 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/users} & 用户列表/创建 \\ \hline
+\shortstack{GET/\\PUT/\\DELETE} & \texttt{/api/v1/users/\{id\}} & 用户详情/更新/删除 \\ \hline
+PUT & \texttt{/api/v1/users/\{id\}/status} & 用户启停 \\ \hline
+PUT & \texttt{/api/v1/users/\{id\}/password} & 重置密码 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/templates} & 模板筛选/创建 \\ \hline
+\shortstack{GET/\\PUT} & \texttt{/api/v1/templates/\{id\}} & 模板详情/更新发版 \\ \hline
+PATCH & \texttt{/api/v1/templates/\{id\}/status} & 模板启停 \\ \hline
+GET & \texttt{/api/v1/templates/\{id\}/versions} & 模板版本列表 \\ \hline
+GET & \texttt{/api/v1/templates/\{id\}/versions/\{ver\}} & 模板历史版本 \\ \hline
+\shortstack{POST/\\GET} & \texttt{/api/v1/papers} & 论文创建/列表 \\ \hline
+GET & \texttt{/api/v1/papers/teachers} & 可选教师 \\ \hline
+\shortstack{GET/\\PUT/\\DELETE} & \texttt{/api/v1/papers/\{id\}} & 论文详情/标题/删除 \\ \hline
+PUT & \texttt{/api/v1/papers/\{paperId\}/chapters/\{chapterId\}} & 保存章节 \\ \hline
+POST & \texttt{/api/v1/resources/images} & 上传图片 \\ \hline
+GET & \texttt{/api/v1/resources?chapterId=...} & 章节图片 \\ \hline
+\shortstack{GET/\\DELETE} & \texttt{/api/v1/resources/\{id\}/content} 或 \texttt{/\{id\}} & 下载/删除图片 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/papers/}\allowbreak\texttt{\{paperId\}/references} & 文献列表/新增 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/papers/}\allowbreak\texttt{\{paperId\}/references/}\allowbreak\texttt{\{id\}} & 文献更新/删除 \\ \hline
+POST & \texttt{/api/v1/papers/\{paperId\}/references/reorder} & 文献重排 \\ \hline
+GET & \texttt{/api/v1/papers/\{paperId\}/preview} & 整篇预览 \\ \hline
+GET & \texttt{/api/v1/papers/\{paperId\}/export/docx} & DOCX 下载 \\ \hline
+GET & \texttt{/api/v1/papers/\{paperId\}/export/pdf} & PDF 下载 \\ \hline
+POST & \texttt{/api/v1/papers/submit} & 提交课程论文 \\ \hline
+POST & \texttt{/api/v1/reviews} & 退回或通过 \\ \hline
+GET & \texttt{/api/v1/reviews/pending} & 教师待批列表 \\ \hline
+GET & \texttt{/api/v1/reviews/snapshots/\{id\}} & 快照详情 \\ \hline
+GET & \texttt{/api/v1/papers/detail/\{paperId\}} & 批阅详情 \\ \hline
+GET & \texttt{/api/v1/papers/history/\{paperId\}} & 历史时间线 \\ \hline
+\shortstack{GET/\\POST} & \texttt{/api/v1/papers/annotation...} & 批注查询/创建 \\ \hline
+\shortstack{PUT/\\DELETE} & \texttt{/api/v1/papers/annotation/\{id\}} & 批注更新/删除 \\ \hline
+\end{longtable}
+
+\section{主要请求 DTO}
+\begin{longtable}{|p{0.25\linewidth}|p{0.65\linewidth}|}
+\hline
+\textbf{DTO} & \textbf{关键字段} \\ \hline
+\texttt{PaperCreateRequest} & title, templateId, teacherId（课程必填） \\ \hline
+\texttt{PaperUpdateRequest} & title, lockVersion \\ \hline
+\texttt{ChapterUpdateRequest} & content, contentJson, lockVersion \\ \hline
+\texttt{TemplateSaveRequest} & name, collegeId, paperType, status, structure, format \\ \hline
+\texttt{ReferenceCreateRequest} & authors, title, source, publicationYear, volume, issueNo, pages, doi \\ \hline
+\texttt{ReferenceReorderRequest} & referenceIds（当前论文全部文献 ID） \\ \hline
+\texttt{PaperSubmitRequest} & paperId；旧 contentJson 仅兼容，不作为快照源 \\ \hline
+\texttt{PaperReviewRequest} & paperId, action, comment, score, grade, returnReason \\ \hline
+\texttt{AnnotationCreateRequest} & paperId, chapterId, rangeStart, rangeEnd, selectedText, content \\ \hline
+\end{longtable}
+
+\section*{结语}
+本详细设计把六名成员的模块设计统一到当前代码、V1--V4 数据结构和规范 API。后续开发若改变接口、状态、结构化协议或数据库，必须同步新增迁移、测试和本文档修订记录，保持需求、设计、实现和验收一致。
+
+\end{document}

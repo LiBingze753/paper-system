@@ -1,0 +1,109 @@
+{
+  "name": "西南财经大学课程论文模板",
+  "paperType": "course",
+  "source": "docs/templates/2025课程论文封面模板.docx",
+  "structure": [
+    { "key": "cover", "title": "封面", "required": true, "editable": false, "maxLevel": 1 },
+    { "key": "abstract_zh", "title": "摘要", "required": true, "editable": true, "maxLevel": 1 },
+    { "key": "keywords_zh", "title": "关键词", "required": true, "editable": true, "maxLevel": 1 },
+    {
+      "key": "body",
+      "title": "正文",
+      "required": true,
+      "editable": true,
+      "maxLevel": 3,
+      "children": [
+        { "key": "s1", "title": "1 引言", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "s2", "title": "2 相关工作与方法", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "s3", "title": "3 实验与结果", "required": true, "editable": true, "maxLevel": 3 },
+        { "key": "s4", "title": "4 结论", "required": true, "editable": true, "maxLevel": 3 }
+      ]
+    },
+    { "key": "references", "title": "参考文献", "required": true, "editable": true, "maxLevel": 1 }
+  ],
+  "format": {
+    "page": {
+      "size": "A4",
+      "margins": { "topMm": 25, "bottomMm": 25, "leftMm": 25, "rightMm": 25 },
+      "headerDistanceMm": 15,
+      "footerDistanceMm": 15,
+      "differentFirstPage": true
+    },
+    "body": {
+      "fontFamilyZh": "宋体",
+      "fontFamilyEn": "Times New Roman",
+      "fontSizePt": 12,
+      "bold": false,
+      "alignment": "justify",
+      "lineSpacing": 1.67,
+      "firstLineIndentChars": 2,
+      "spaceBeforePt": 0,
+      "spaceAfterPt": 0
+    },
+    "headings": {
+      "h1": {
+        "fontFamilyZh": "宋体",
+        "fontFamilyEn": "Times New Roman",
+        "fontSizePt": 12,
+        "bold": true,
+        "alignment": "left",
+        "lineSpacing": 1.67,
+        "firstLineIndentChars": 0,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 6
+      },
+      "h2": {
+        "fontFamilyZh": "宋体",
+        "fontFamilyEn": "Times New Roman",
+        "fontSizePt": 12,
+        "bold": true,
+        "alignment": "left",
+        "lineSpacing": 1.67,
+        "firstLineIndentChars": 0,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 6
+      },
+      "h3": {
+        "fontFamilyZh": "宋体",
+        "fontFamilyEn": "Times New Roman",
+        "fontSizePt": 12,
+        "bold": true,
+        "alignment": "left",
+        "lineSpacing": 1.67,
+        "firstLineIndentChars": 0,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 6
+      }
+    },
+    "header": {
+      "enabled": true,
+      "text": "西南财经大学课程论文",
+      "fontFamilyZh": "宋体",
+      "fontFamilyEn": "Times New Roman",
+      "fontSizePt": 9,
+      "alignment": "center"
+    },
+    "footer": {
+      "enabled": true,
+      "text": "",
+      "fontFamilyZh": "宋体",
+      "fontFamilyEn": "Times New Roman",
+      "fontSizePt": 9,
+      "alignment": "center",
+      "pageNumber": { "enabled": true, "format": "decimal", "startAt": 1, "alignment": "center" }
+    },
+    "references": {
+      "style": "GB/T 7714-2015",
+      "fontFamilyZh": "宋体",
+      "fontFamilyEn": "Times New Roman",
+      "fontSizePt": 12,
+      "lineSpacing": 1.67,
+      "hangingIndentChars": 2
+    }
+  },
+  "notes": [
+    "题目三号加粗（封面题名）；标题行小四加粗；正文小四宋体",
+    "英文与数字 Times New Roman；行距固定值 20 磅（系统以 lineSpacing=1.67 近似）",
+    "页边距上下左右均为 2.5cm；单列排版"
+  ]
+}
